@@ -101,7 +101,8 @@ def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, acti
     with closing(sqlite3.connect(db_path, timeout=30, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('CREATE TABLE IF NOT EXISTS used_approvals (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)')
-        db.execute('DELETE FROM used_approvals WHERE expires_at <= ?', (current,))
+        # Never purge consumed nonces based on wall time. If the clock later
+        # moves backwards, an old signed approval may appear valid again.
         try:
             db.execute('INSERT INTO used_approvals VALUES (?, ?)', (nonce_hash, expiry))
         except sqlite3.IntegrityError as exc:

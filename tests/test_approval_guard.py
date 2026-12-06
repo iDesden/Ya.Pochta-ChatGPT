@@ -37,6 +37,13 @@ class ApprovalTests(unittest.TestCase):
         self.consume()
         with self.assertRaisesRegex(ValueError, 'already used'): self.consume()
 
+    def test_used_approval_stays_consumed_after_later_action_and_clock_rollback(self):
+        self.consume(now=1050)
+        later = issue(self.action, 'owner', self.key, now=1200)
+        self.consume(statement=later['statement'], signature=later['signature'], now=1201)
+        with self.assertRaisesRegex(ValueError, 'already used'):
+            self.consume(now=1050)
+
     def test_owner_issued_approval_verifies_and_is_single_use(self):
         approved = issue(self.action, 'owner', self.key, now=1000)
         self.consume(statement=approved['statement'], signature=approved['signature'])
