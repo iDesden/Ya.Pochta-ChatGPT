@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.types import ToolAnnotations
-from approval_guard import REQUIRED_SCOPE, require_scope
+from approval_guard import ApprovalClockRollback, REQUIRED_SCOPE, require_scope
 from approval_queue import ApprovalQueue
 from approved_actions import ApprovedActions
 from smtp_backend import DeliveryUncertain
@@ -78,6 +78,8 @@ def register_write_tools(mcp, queue, owner):
             return queue.execute(token, request_id, expected_scope=scope)
         except DeliveryUncertain:
             raise ValueError('Delivery outcome is uncertain; check mail before any retry.') from None
+        except ApprovalClockRollback:
+            raise ValueError('Server clock moved backwards; action blocked. Check system time before retrying.') from None
         except FileNotFoundError:
             raise ValueError('The request or owner approval is not available.') from None
         except Exception:

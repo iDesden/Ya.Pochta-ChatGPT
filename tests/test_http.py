@@ -153,5 +153,11 @@ class HTTPTests(unittest.TestCase):
                     result = client.post('/mcp', json=run, headers=headers).json()['result']
                     self.assertTrue(result['isError'])
                     self.assertNotIn('private-value-from-provider', json.dumps(result))
+                    from approval_guard import ApprovalClockRollback
+                    queue.execute.side_effect = ApprovalClockRollback('private internal detail')
+                    result = client.post('/mcp', json=run, headers=headers).json()['result']
+                    self.assertTrue(result['isError'])
+                    self.assertIn('Server clock moved backwards', json.dumps(result))
+                    self.assertNotIn('private internal detail', json.dumps(result))
 
 if __name__ == '__main__': unittest.main()

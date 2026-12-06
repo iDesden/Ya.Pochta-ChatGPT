@@ -31,6 +31,10 @@ REQUIRED_SCOPE = {
 MAX_APPROVAL_AGE = 300
 
 
+class ApprovalClockRollback(ValueError):
+    """The server clock is earlier than a previously verified approval."""
+
+
 def _validate_json(value, depth=0):
     if depth > 16:
         raise ValueError('Action is too deeply nested')
@@ -82,8 +86,8 @@ def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, acti
         raise ValueError('Invalid action authorization context')
     current = int(time.time()) if now is None else now
     issued, expiry = statement['issued_at'], statement['expires_at']
-    if (type(current) is not int or type(issued) is not int or type(expiry) is not int or
-            issued > current or expiry <= current or expiry <= issued or expiry - issued > MAX_APPROVAL_AGE):
+    if (type(current) is not int or current < 0 or type(issued) is not int or type(expiry) is not int or
+            expiry <= issued or expiry - issued > MAX_APPROVAL_AGE):
         raise ValueError('Approval expired or invalid')
     nonce = statement['nonce']
     if (not isinstance(nonce, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', nonce) or
@@ -101,11 +105,24 @@ def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, acti
     with closing(sqlite3.connect(db_path, timeout=30, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('CREATE TABLE IF NOT EXISTS used_approvals (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS approval_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_seen INTEGER NOT NULL)')
+        row = db.execute('SELECT last_seen FROM approval_clock WHERE id=1').fetchone()
+        if row is not None and current < row[0]:
+            db.rollback()
+            raise ApprovalClockRollback('Approval clock moved backwards; check server time')
+        db.execute('INSERT OR REPLACE INTO approval_clock VALUES (1, ?)', (current,))
+        if issued > current or expiry <= current:
+            # Remember verified expired approvals too: if time later goes
+            # backwards they must not silently become valid again.
+            db.commit()
+            raise ValueError('Approval expired or invalid')
         # Never purge consumed nonces based on wall time. If the clock later
         # moves backwards, an old signed approval may appear valid again.
         try:
             db.execute('INSERT INTO used_approvals VALUES (?, ?)', (nonce_hash, expiry))
         except sqlite3.IntegrityError as exc:
-            db.rollback()
+            # A verified replay still observes the current time; retain the
+            # watermark even though the duplicate nonce must be rejected.
+            db.commit()
             raise ValueError('Approval already used') from exc
         db.commit()

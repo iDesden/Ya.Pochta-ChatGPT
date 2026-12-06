@@ -1,4 +1,5 @@
 import base64
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -41,7 +42,33 @@ class ApprovalTests(unittest.TestCase):
         self.consume(now=1050)
         later = issue(self.action, 'owner', self.key, now=1200)
         self.consume(statement=later['statement'], signature=later['signature'], now=1201)
+        with self.assertRaisesRegex(ValueError, 'already used|clock'):
+            self.consume(now=1050)
+
+    def test_expired_unused_approval_is_not_revived_by_clock_rollback(self):
+        with self.assertRaisesRegex(ValueError, 'expired'):
+            self.consume(now=1100)
+        with self.assertRaisesRegex(ValueError, 'clock'):
+            self.consume(now=1050)
+
+    def test_seen_later_time_blocks_unused_approval_after_clock_rollback(self):
+        later = issue(self.action, 'owner', self.key, now=1200)
+        self.consume(statement=later['statement'], signature=later['signature'], now=1201)
+        with self.assertRaisesRegex(ValueError, 'clock'):
+            self.consume(now=1050)
+
+    def test_bad_signature_cannot_advance_clock_watermark(self):
+        bad = base64.urlsafe_b64encode(b'0' * 64).decode('ascii')
+        with self.assertRaises(ValueError):
+            self.consume(signature=bad, now=1100)
+        self.consume(now=1050)
+
+    def test_replay_attempt_at_later_time_still_advances_watermark(self):
+        later = issue(self.action, 'owner', self.key, now=1000)
+        self.consume(statement=later['statement'], signature=later['signature'], now=1001)
         with self.assertRaisesRegex(ValueError, 'already used'):
+            self.consume(statement=later['statement'], signature=later['signature'], now=1200)
+        with self.assertRaisesRegex(ValueError, 'clock'):
             self.consume(now=1050)
 
     def test_owner_issued_approval_verifies_and_is_single_use(self):
@@ -52,10 +79,12 @@ class ApprovalTests(unittest.TestCase):
 
     def test_modification_wrong_user_wrong_scope_expiration_or_signature_rejected(self):
         altered = self.action | {'to': ['other@example.test']}
-        for args in ({'action': altered}, {'owner': 'other'}, {'scope': 'mail:modify'}, {'now': 1100},
+        for args in ({'action': altered}, {'owner': 'other'}, {'scope': 'mail:modify'},
                      {'signature': base64.urlsafe_b64encode(b'0' * 64).decode('ascii')}):
             with self.subTest(args=args), self.assertRaises(ValueError): self.consume(**args)
         self.consume()
+        with self.assertRaisesRegex(ValueError, 'expired'):
+            self.consume(now=1100)
 
     def test_simultaneous_replay_only_one_succeeds(self):
         def attempt(_):
@@ -67,6 +96,19 @@ class ApprovalTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(attempt, range(8)))
         self.assertEqual(sum(results), 1)
+
+    def test_concurrent_verified_actions_do_not_lower_clock_watermark(self):
+        approvals = [issue(self.action, 'owner', self.key, now=1000) for _ in range(2)]
+        def attempt(item):
+            approval, timestamp = item
+            try:
+                self.consume(statement=approval['statement'], signature=approval['signature'], now=timestamp)
+            except ValueError as exc:
+                self.assertIn('clock', str(exc))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(attempt, zip(approvals, (1050, 1051))))
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT last_seen FROM approval_clock WHERE id=1').fetchone()[0], 1051)
 
     def test_rejects_noncanonical_data(self):
         with self.assertRaises(ValueError): action_digest({'x': 1.5})
