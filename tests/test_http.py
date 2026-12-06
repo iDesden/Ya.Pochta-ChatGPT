@@ -10,6 +10,46 @@ from mcp.server.auth.provider import AccessToken
 from server import create_server
 
 class HTTPTests(unittest.TestCase):
+    def test_read_tools_hide_provider_details_but_keep_safe_validation_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp)
+            (p / 'secret').write_text('test-secret')
+            (p / 'accounts.json').write_text(json.dumps({'owner': {'email':'test@example.test', 'password_file':'/fake'}}))
+            env = {'OAUTH_ISSUER':'https://identity.example.test/', 'MCP_RESOURCE_URL':'https://mcp.example.test/mcp',
+                   'OAUTH_INTROSPECTION_URL':'https://identity.example.test/introspect', 'OAUTH_INTROSPECTION_CLIENT_ID':'test-client',
+                   'OAUTH_INTROSPECTION_SECRET_FILE':str(p/'secret'), 'OAUTH_ALLOWED_SUBJECT':'owner',
+                   'YANDEX_MCP_CONFIG':str(p/'accounts.json')}
+            class FakeVerifier:
+                async def verify_token(self, token):
+                    return AccessToken(token=token,client_id='test',scopes=['mail:read'],expires_at=int(time.time())+600,
+                                       resource=env['MCP_RESOURCE_URL'],subject='owner')
+            with patch.dict(os.environ,env,clear=True), patch('server.IntrospectionVerifier',return_value=FakeVerifier()):
+                with TestClient(create_server().streamable_http_app(),base_url='http://127.0.0.1:8765') as client:
+                    headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer test-token'}
+                    call={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'list_folders','arguments':{'account':'owner'}}}
+                    for error in (OSError('private-provider-data'), ValueError('private-value-error')):
+                        with self.subTest(error=type(error).__name__), patch('server.Mail.folders',side_effect=error):
+                            result=client.post('/mcp',json=call,headers=headers).json()['result']
+                            self.assertTrue(result['isError'])
+                            self.assertNotIn('private-',json.dumps(result))
+                    with patch('server.Mail.folders',side_effect=ValueError('Mailbox UIDVALIDITY changed; search again')):
+                        result=client.post('/mcp',json=call,headers=headers).json()['result']
+                        self.assertTrue(result['isError'])
+                        self.assertIn('UIDVALIDITY changed',json.dumps(result))
+                    message_args={'account':'owner','folder':'INBOX','uid':'1','uidvalidity':1}
+                    for tool, method, args in (
+                        ('search_messages','search',{'account':'owner'}),
+                        ('read_message','read',message_args),
+                        ('get_message_metadata','metadata',message_args),
+                        ('get_forward_reference','forward_reference',message_args),
+                        ('get_attachment','attachment',dict(message_args,index=0)),
+                    ):
+                        with self.subTest(tool=tool), patch('server.Mail.'+method,side_effect=OSError('private-provider-data')):
+                            call['params']={'name':tool,'arguments':args}
+                            result=client.post('/mcp',json=call,headers=headers).json()['result']
+                            self.assertTrue(result['isError'])
+                            self.assertNotIn('private-provider-data',json.dumps(result))
+
     def test_two_accounts_are_listed_through_authenticated_mcp(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)

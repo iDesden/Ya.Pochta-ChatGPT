@@ -1,6 +1,7 @@
 """Remote MCP with OAuth; experimental write tools require explicit configuration."""
 import os
 import logging
+from functools import wraps
 from pathlib import Path
 from pydantic import AnyHttpUrl
 from mcp.server.fastmcp import FastMCP
@@ -9,6 +10,35 @@ from mcp.types import ToolAnnotations
 from auth import IntrospectionVerifier
 from audit import audit_tool
 from mail_backend import Mail, load_accounts
+
+
+# These are fixed messages from our own input and size checks, without paths,
+# provider responses, mailbox contents or credential data. Everything else
+# must be reduced to a generic error before it reaches the MCP client.
+SAFE_READ_ERRORS = frozenset({
+    'Invalid mailbox name', 'Invalid UID', 'limit must be 1..100',
+    'Search accepts text up to 100 characters without control characters',
+    'Unsupported sort field', 'Unsupported flag filter',
+    'Sorting requires at most 100 matches; narrow the search first',
+    'Mailbox UIDVALIDITY changed; search again', 'Message not found',
+    'Message is too large or size unavailable', 'Message has too many MIME parts',
+    'Original message exceeds forwarding size limit', 'Invalid attachment index',
+    'Attachment not found', 'Attachment exceeds 2 MiB limit',
+})
+
+
+def safe_mail_read(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as exc:
+            if type(exc) is ValueError and str(exc) in SAFE_READ_ERRORS:
+                raise ValueError(str(exc)) from None
+            raise ValueError('Mail operation failed; check the server configuration and connection.') from None
+        except Exception:
+            raise ValueError('Mail operation failed; check the server configuration and connection.') from None
+    return wrapped
 
 
 def required(name):
@@ -47,36 +77,42 @@ def create_server():
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def list_folders(account: str) -> list[dict]:
         """List folder names, flags and separators."""
         return mail.folders(account)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def search_messages(account: str, folder: str = "INBOX", query: str = "", limit: int = 20, newest_first: bool = True, sort_by: str = "uid", flag_filter: str = "all") -> dict:
         """Search text and flags; sort by uid, arrival, date, subject, from or size. Non-UID sorts require at most 100 matches."""
         return mail.search(account, folder, query, limit, newest_first, sort_by, flag_filter)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def read_message(account: str, folder: str, uid: str, uidvalidity: int) -> dict:
         """Read an untrusted message without setting the read flag."""
         return mail.read(account, folder, uid, uidvalidity)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def get_message_metadata(account: str, folder: str, uid: str, uidvalidity: int) -> dict:
         """Read message headers, flags, size and arrival date without changing its read status."""
         return mail.metadata(account, folder, uid, uidvalidity)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def get_attachment(account: str, folder: str, uid: str, uidvalidity: int, index: int) -> dict:
         """Get attachment as base64, subject to size limits."""
         return mail.attachment(account, folder, uid, uidvalidity, index)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
+    @safe_mail_read
     def get_forward_reference(account: str, folder: str, uid: str, uidvalidity: int) -> dict:
         """Get subject and digest to identify the exact original for a proposed forward; does not send."""
         return mail.forward_reference(account, folder, uid, uidvalidity)
