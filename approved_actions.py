@@ -45,6 +45,9 @@ class ApprovedActions:
         }
         if name not in fields or set(action) != fields[name]:
             raise ValueError('Invalid action parameters')
+        if any(type(action[field]) is not list for field in ('to', 'cc', 'bcc', 'attachments', 'references')
+               if field in action):
+            raise ValueError('Recipient, attachment and reference fields must be lists')
         if name == 'set_flag' and (action['flag'] not in ('seen', 'flagged', 'answered', 'draft') or
                                    type(action['enabled']) is not bool):
             raise ValueError('Invalid flag; use seen, flagged, answered or draft and boolean enabled')

@@ -28,6 +28,21 @@ class ComposeTests(unittest.TestCase):
             compose_message('sender@example.test', ['to@example.test'], 'subject', 'body',
                             bcc=['to@example.test'])
 
+    def test_rejects_wrong_optional_collection_types_even_when_empty(self):
+        for field in ('cc', 'bcc', 'attachments'):
+            for value in (False, 0, '', {}, ()):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    compose_message('sender@example.test', ['to@example.test'], 'subject', 'body',
+                                    **{field:value})
+        for value in (False, 0, '', {}, ()):
+            with self.subTest(references=value), self.assertRaises(ValueError):
+                compose_reply('sender@example.test', ['to@example.test'], 'subject',
+                              '<source@example.test>', 'body', references=value)
+        compose_message('sender@example.test', ['to@example.test'], 'subject', 'body',
+                        cc=None, bcc=None, attachments=None)
+        compose_reply('sender@example.test', ['to@example.test'], 'subject',
+                      '<source@example.test>', 'body', references=None)
+
     def test_rejects_attachment_path_and_invalid_base64(self):
         for item in ({'filename':'../private','base64':'YQ=='},{'filename':'x.txt','base64':'%%%'}):
             with self.assertRaises(ValueError): compose_message('a@example.test',['b@example.test'],'x','y',attachments=[item])

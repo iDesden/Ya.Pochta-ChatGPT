@@ -63,6 +63,18 @@ class GuardedActionTests(unittest.TestCase):
             self.run_action(action=self.action | {'unexpected': 'extra'})
         self.send.assert_not_called()
 
+    def test_action_schema_rejects_non_list_recipient_fields_before_approval(self):
+        for field in ('to', 'cc', 'bcc', 'attachments'):
+            for value in (None, False, '', {}, ()):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    ApprovedActions.validate_action(self.action | {field:value})
+        reply = {'type':'reply','account':'personal','to':['to@example.test'],
+                 'cc':[],'bcc':[],'original_subject':'Hello',
+                 'original_message_id':'<original@example.test>','references':False,
+                 'body':'Reply','attachments':[]}
+        with self.assertRaises(ValueError):
+            ApprovedActions.validate_action(reply)
+
     def test_failed_delivery_does_not_restore_approval(self):
         self.send.side_effect = RuntimeError('uncertain delivery')
         with self.assertRaises(RuntimeError): self.run_action()

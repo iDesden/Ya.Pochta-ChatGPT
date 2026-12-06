@@ -36,7 +36,9 @@ def _addresses(values):
 def compose_message(sender, to, subject, body, *, cc=None, bcc=None, attachments=None):
     """Compose a message, returning its MIME object and envelope. No network or disk access."""
     sender=mailbox(sender)
-    to=_addresses(to); cc=_addresses(cc or []); bcc=_addresses(bcc or [])
+    to=_addresses(to)
+    cc=_addresses([] if cc is None else cc)
+    bcc=_addresses([] if bcc is None else bcc)
     recipients=to+cc+bcc
     if not recipients or len(recipients)>50: raise ValueError('Recipient count must be between 1 and 50')
     if len(set(recipients)) != len(recipients): raise ValueError('Duplicate recipients are not allowed')
@@ -44,7 +46,7 @@ def compose_message(sender, to, subject, body, *, cc=None, bcc=None, attachments
         raise ValueError('Invalid subject')
     if not isinstance(body,str) or len(body.encode('utf-8'))>MAX_BODY_BYTES or '\x00' in body:
         raise ValueError('Invalid message body')
-    attachments=attachments or []
+    attachments=[] if attachments is None else attachments
     if not isinstance(attachments,list) or len(attachments)>MAX_ATTACHMENTS: raise ValueError('Too many attachments')
     message=EmailMessage()
     message['From']=sender
@@ -94,7 +96,7 @@ def compose_reply(sender, to, original_subject, original_message_id, body, *, re
                 all(33 <= ord(char) <= 126 for char in value) and re.fullmatch(message_id_pattern, value) is not None)
     if not valid_message_id(original_message_id):
         raise ValueError('Invalid original Message-ID')
-    references = references or []
+    references = [] if references is None else references
     if not isinstance(references, list) or len(references) > 20:
         raise ValueError('Invalid reference list')
     if any(not valid_message_id(item) for item in references):

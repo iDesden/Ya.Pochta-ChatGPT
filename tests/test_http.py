@@ -141,6 +141,10 @@ class HTTPTests(unittest.TestCase):
                     self.assertTrue(client.post('/mcp', json=call, headers=headers).json()['result']['isError'])
                     queue.submit.assert_not_called()
                     headers['Authorization'] = 'Bearer sender'
+                    invalid = {'jsonrpc':'2.0','id':4,'method':'tools/call','params':{'name':'request_mail_send',
+                               'arguments':{'action':action | {'cc':False}}}}
+                    self.assertTrue(client.post('/mcp', json=invalid, headers=headers).json()['result']['isError'])
+                    queue.submit.assert_not_called()
                     result = client.post('/mcp', json=call, headers=headers).json()['result']
                     self.assertFalse(result.get('isError', False))
                     queue.submit.assert_called_once_with(action)
