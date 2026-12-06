@@ -39,6 +39,7 @@ def compose_message(sender, to, subject, body, *, cc=None, bcc=None, attachments
     to=_addresses(to); cc=_addresses(cc or []); bcc=_addresses(bcc or [])
     recipients=to+cc+bcc
     if not recipients or len(recipients)>50: raise ValueError('Recipient count must be between 1 and 50')
+    if len(set(recipients)) != len(recipients): raise ValueError('Duplicate recipients are not allowed')
     if not isinstance(subject,str) or len(subject)>998 or any(ord(c)<32 or ord(c)==127 for c in subject):
         raise ValueError('Invalid subject')
     if not isinstance(body,str) or len(body.encode('utf-8'))>MAX_BODY_BYTES or '\x00' in body:

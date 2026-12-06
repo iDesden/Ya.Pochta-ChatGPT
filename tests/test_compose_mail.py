@@ -23,6 +23,11 @@ class ComposeTests(unittest.TestCase):
         for address in ('bad@example.test\nBcc:x@example.test','not-an-address','a@b,evil@example.test'):
             with self.assertRaises(ValueError): compose_message('sender@example.test',[address],'subject','body')
 
+    def test_rejects_duplicate_recipients_across_to_cc_and_bcc(self):
+        with self.assertRaisesRegex(ValueError, 'Duplicate recipients'):
+            compose_message('sender@example.test', ['to@example.test'], 'subject', 'body',
+                            bcc=['to@example.test'])
+
     def test_rejects_attachment_path_and_invalid_base64(self):
         for item in ({'filename':'../private','base64':'YQ=='},{'filename':'x.txt','base64':'%%%'}):
             with self.assertRaises(ValueError): compose_message('a@example.test',['b@example.test'],'x','y',attachments=[item])

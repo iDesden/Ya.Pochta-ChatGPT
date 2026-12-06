@@ -96,6 +96,21 @@ class GuardedActionTests(unittest.TestCase):
             self.run_action()
         self.executor.operations.save_sent.assert_called_once()
 
+    def test_partial_delivery_result_survives_sent_copy(self):
+        self.mail.accounts['personal']['save_sent_copy'] = True
+        self.mail.folders = MagicMock(return_value=[{'name': 'Sent', 'flags': [r'\Sent']}])
+        self.executor.operations.save_sent = MagicMock(return_value={'created': True})
+        self.action['cc'] = ['other@example.test']
+        self.approval = issue(self.action, 'owner', self.key, now=1000)
+        self.send.return_value = {'accepted_count':1, 'refused_count':1,
+                                  'accepted_recipients':['to@example.test'],
+                                  'refused_recipients':['other@example.test']}
+        result = self.run_action()
+        self.assertEqual(result['sent_copy'], 'saved')
+        self.assertEqual(result['accepted_recipients'], ['to@example.test'])
+        self.assertEqual(result['refused_recipients'], ['other@example.test'])
+        self.send.assert_called_once()
+
     def test_sent_copy_rejects_ambiguous_folder(self):
         self.mail.accounts['personal']['save_sent_copy'] = True
         self.mail.folders = MagicMock(return_value=[{'name': 'A', 'flags': [r'\Sent']},

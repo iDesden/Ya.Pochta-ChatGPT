@@ -62,7 +62,8 @@ class SMTPHandler(socketserver.StreamRequestHandler):
                 reply = b'250 sender ok\r\n'
             elif upper.startswith(b'RCPT TO:'):
                 self.server.recipients.append(line.strip())
-                reply = b'250 recipient ok\r\n'
+                reply = (b'550 private fake rejection\r\n' if getattr(self.server, 'refuse_hidden', False) and
+                         b'HIDDEN@EXAMPLE.TEST' in upper else b'250 recipient ok\r\n')
             elif upper.startswith(b'DATA'):
                 self.wfile.write(b'354 go ahead\r\n'); self.wfile.flush()
                 data = []
@@ -85,6 +86,7 @@ def fake_server(handler):
     with socketserver.TCPServer(('127.0.0.1', 0), handler) as server:
         server.commands = []
         server.recipients = []
+        server.refuse_hidden = False
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try: yield server
@@ -130,6 +132,22 @@ class WriteWireTests(unittest.TestCase):
             result = deliver(account, message, envelope, smtp_factory=factory)
             self.assertEqual(result['accepted_count'], 2)
             self.assertTrue(any(b'hidden@example.test' in r for r in server.recipients))
+            self.assertNotIn(b'hidden@example.test', server.message)
+
+    def test_partial_refusal_on_smtp_wire_identifies_only_rejected_recipient(self):
+        with fake_server(SMTPHandler) as server, tempfile.TemporaryDirectory() as tmp:
+            server.refuse_hidden = True
+            path = Path(tmp) / 'token'
+            path.write_text('fake-token')
+            account = {'email':'sender@example.test','auth_type':'oauth','oauth_token_file':str(path)}
+            message, envelope = compose_message('sender@example.test', ['to@example.test'],
+                                                'Test', 'Body', bcc=['hidden@example.test'])
+            def factory(_host, _port, *, timeout, context):
+                return smtplib.SMTP('127.0.0.1', server.server_address[1], timeout=timeout)
+            result = deliver(account, message, envelope, smtp_factory=factory)
+            self.assertEqual(result['accepted_recipients'], ['to@example.test'])
+            self.assertEqual(result['refused_recipients'], ['hidden@example.test'])
+            self.assertNotIn('private fake rejection', str(result))
             self.assertNotIn(b'hidden@example.test', server.message)
 
     def test_reply_and_forward_drafts_on_imap_wire(self):

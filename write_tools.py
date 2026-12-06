@@ -137,5 +137,10 @@ def register_write_tools(mcp, queue, owner):
     @mcp.tool(annotations=write, meta=metadata('mail:send'))
     @audit_tool
     def execute_mail_send(request_id: str) -> dict:
-        """Send a separately approved message once. Never retry automatically after an uncertain result."""
+        """Send once after approval. SMTP may accept only some recipients.
+
+        Check accepted_recipients and refused_recipients. Never retry accepted
+        recipients, and never retry automatically after an uncertain result.
+        A saved Sent copy does not prove delivery to any recipient.
+        """
         return safe_execute(request_id, 'mail:send', 'send')

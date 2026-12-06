@@ -71,6 +71,8 @@ def deliver(account, message, envelope, *, smtp_factory=YandexSMTPSSL):
         raise ValueError('Invalid recipients')
     for recipient in envelope['to']:
         mailbox(recipient)
+    if len(set(envelope['to'])) != len(envelope['to']):
+        raise ValueError('Duplicate recipients are not allowed')
     if message.get('Bcc') is not None:
         raise ValueError('Blind recipients must not appear in message headers')
     method = account.get('auth_type', 'password')
@@ -98,8 +100,13 @@ def deliver(account, message, envelope, *, smtp_factory=YandexSMTPSSL):
             raise ValueError('All recipients rejected; no message sent') from exc
         except (smtplib.SMTPException, OSError) as exc:
             raise DeliveryUncertain('Delivery status is uncertain; check Sent before retrying') from exc
-        return {'accepted_count': len(envelope['to']) - len(refused), 'refused_count': len(refused),
-                'note': 'SMTP acceptance does not guarantee delivery or a copy in Sent.'}
+        if not isinstance(refused, dict) or any(address not in envelope['to'] for address in refused):
+            raise DeliveryUncertain('SMTP recipient outcome is uncertain; check mail before any retry')
+        accepted = [address for address in envelope['to'] if address not in refused]
+        rejected = [address for address in envelope['to'] if address in refused]
+        return {'accepted_count': len(accepted), 'refused_count': len(rejected),
+                'accepted_recipients': accepted, 'refused_recipients': rejected,
+                'note': 'SMTP acceptance does not guarantee delivery or a copy in Sent. Do not retry accepted recipients.'}
     finally:
         # A QUIT failure after successful DATA must not obscure the accepted result.
         try:

@@ -162,12 +162,27 @@ class DeliveryTests(unittest.TestCase):
         self.smtp.quit.assert_called_once()
 
     def test_partial_refusal_and_uncertain_failure(self):
-        self.smtp.sendmail.return_value = {'hidden@example.test': (550, b'no')}
+        self.smtp.sendmail.return_value = {'hidden@example.test': (550, b'private provider response')}
         result = deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
         self.assertEqual((result['accepted_count'], result['refused_count']), (1, 1))
+        self.assertEqual(result['accepted_recipients'], ['to@example.test'])
+        self.assertEqual(result['refused_recipients'], ['hidden@example.test'])
+        self.assertNotIn('private provider response', str(result))
         self.smtp.sendmail.side_effect = smtplib.SMTPServerDisconnected('gone')
         with self.assertRaises(DeliveryUncertain):
             deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
+
+    def test_duplicate_envelope_rejected_before_connection(self):
+        self.envelope['to'] = ['to@example.test', 'to@example.test']
+        with self.assertRaisesRegex(ValueError, 'Duplicate recipients'):
+            deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
+        self.factory.assert_not_called()
+
+    def test_unexpected_refusal_recipient_does_not_claim_success(self):
+        self.smtp.sendmail.return_value = {'unknown@example.test': (550, b'private server text')}
+        with self.assertRaises(DeliveryUncertain):
+            deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
+        self.smtp.sendmail.assert_called_once()
 
     def test_invalid_sender_is_rejected_before_connection(self):
         self.envelope['from'] = 'another@example.test'
