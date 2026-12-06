@@ -10,6 +10,7 @@ import re
 import stat
 from pathlib import Path
 from mail_backend import validate_accounts
+from yandex_token import load_encryption_key
 
 MAX_CONFIG_BYTES = 1_000_000
 MAX_ACCOUNTS = 16
@@ -70,6 +71,8 @@ def combine(entries, output):
             if not secret_path.is_absolute() or secret_path.parent != source.parent:
                 raise ValueError('Credential files must be in the account directory')
             _private_file(secret_path)
+        if 'token_encryption_key_file' in account:
+            load_encryption_key(account['token_encryption_key_file'])
         result[alias] = account
     validate_accounts(result)
     raw = (json.dumps(result, ensure_ascii=False, indent=2) + '\n').encode('utf-8')

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from combine_accounts import combine
 from mail_backend import load_accounts
+from create_token_key import create_key
 
 
 @unittest.skipUnless(os.name == 'posix', 'Private POSIX permissions required')
@@ -44,6 +45,20 @@ class CombineAccountsTests(unittest.TestCase):
         other = self.output_dir / 'other.json'
         with self.assertRaises(ValueError): combine([('a',self.first),('a',self.second)],other)
         with self.assertRaises(ValueError): combine([('a',self.first),('b',self.first)],other)
+        self.assertFalse(other.exists())
+
+    def test_encrypted_account_preserves_key_reference_and_requires_key(self):
+        key = self.root / 'key'
+        create_key(key)
+        config = json.loads(self.first.read_text())
+        config['personal']['token_encryption_key_file'] = str(key)
+        self.first.write_text(json.dumps(config))
+        self.first.chmod(0o600)
+        self.assertEqual(combine([('work',self.first),('private',self.second)],self.output),2)
+        self.assertEqual(load_accounts(self.output)['work']['token_encryption_key_file'], str(key))
+        key.unlink()
+        other = self.output_dir / 'other.json'
+        with self.assertRaises(OSError): combine([('work',self.first)],other)
         self.assertFalse(other.exists())
 
     def test_rejects_unsafe_permissions_symlink_and_outside_credentials(self):
