@@ -1,0 +1,10 @@
+{
+  "personal": {
+    "email": "YOUR_LOGIN@yandex.ru",
+    "auth_type": "oauth_refresh",
+    "token_store_file": "/var/lib/mail-mcp/personal.sqlite",
+    "client_id": "YOUR_YANDEX_OAUTH_APP_ID",
+    "client_secret_file": "/run/secrets/yandex_client_secret",
+    "save_sent_copy": false
+  }
+}

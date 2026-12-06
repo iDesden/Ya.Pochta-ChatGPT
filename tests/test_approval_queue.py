@@ -1,0 +1,95 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from approval_issue import issue, load_action
+from approval_queue import ApprovalQueue
+from approved_actions import ApprovedActions
+
+
+@unittest.skipUnless(os.name == 'posix', 'POSIX ownership required')
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.pending, self.approved = root / 'pending', root / 'approved'
+        self.pending.mkdir(mode=0o700)
+        self.approved.mkdir(mode=0o750)
+        self.key = Ed25519PrivateKey.generate()
+        self.deliver = MagicMock(return_value={'accepted_count': 1})
+        mail = SimpleNamespace(accounts={'personal': {'email': 'sender@example.test'}})
+        executor = ApprovedActions(mail, owner='owner', public_key=self.key.public_key(),
+                                   replay_db=str(root / 'used.sqlite'), delivery=self.deliver)
+        original_lstat = Path.lstat
+        def fake_lstat(path):
+            info = original_lstat(path)
+            if path == self.approved:
+                # Simulate the independently owned approver directory; non-root
+                # test runners cannot create files with another owner's UID.
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid + 1)
+            return info
+        with patch.object(Path, 'lstat', fake_lstat):
+            self.queue = ApprovalQueue(self.pending, self.approved, executor)
+        self.queue.approver_owner = os.geteuid()  # simulated owner for test files
+        self.action = {'type': 'send', 'account': 'personal', 'to': ['to@example.test'],
+                       'cc': [], 'bcc': [], 'subject': 'Test', 'body': 'text', 'attachments': []}
+        self.token = SimpleNamespace(subject='owner', scopes=['mail:send'])
+
+    def approve(self, request_id):
+        approval = issue(self.action, 'owner', self.key, now=1000)
+        path = self.approved / (request_id + '.json')
+        path.write_text(json.dumps(approval), encoding='utf-8')
+        path.chmod(0o640)
+
+    def test_file_handoff_and_replay(self):
+        request_id = self.queue.submit(self.action)
+        self.approve(request_id)
+        self.assertEqual(self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050), {'accepted_count': 1})
+        with self.assertRaises(ValueError): self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050)
+        self.deliver.assert_called_once()
+
+    def test_modified_action_is_rejected(self):
+        request_id = self.queue.submit(self.action)
+        self.approve(request_id)
+        path = self.pending / (request_id + '.json')
+        path.write_text(json.dumps(self.action | {'to': ['other@example.test']}), encoding='utf-8')
+        with self.assertRaises(ValueError): self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050)
+        self.deliver.assert_not_called()
+
+    def test_action_cannot_use_another_scope_endpoint(self):
+        request_id = self.queue.submit(self.action)
+        self.approve(request_id)
+        with self.assertRaises(ValueError):
+            self.queue.execute(self.token, request_id, expected_scope='mail:modify', now=1050)
+        self.deliver.assert_not_called()
+        self.assertEqual(self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050), {'accepted_count': 1})
+
+    def test_rejects_bad_ids_and_unsafe_ownership(self):
+        with self.assertRaises(ValueError): self.queue.execute(self.token, '../bad', expected_scope='mail:send', now=1050)
+        # Both directories belong to the same user, so real isolation fails.
+        with self.assertRaises(ValueError): ApprovalQueue(self.pending, self.approved, self.queue.executor)
+
+    def test_symlink_approval_is_rejected(self):
+        request_id = self.queue.submit(self.action)
+        target = self.approved / 'target'
+        target.write_text('{}')
+        (self.approved / (request_id + '.json')).symlink_to(target)
+        with self.assertRaises(OSError): self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050)
+        self.deliver.assert_not_called()
+
+    def test_owner_reads_only_private_regular_action_file(self):
+        request_id = self.queue.submit(self.action)
+        path = self.pending / (request_id + '.json')
+        self.assertEqual(load_action(path, os.geteuid()), self.action)
+        with self.assertRaises(ValueError): load_action(path, os.geteuid() + 1)
+        path.chmod(0o644)
+        with self.assertRaises(ValueError): load_action(path, os.geteuid())
+        link = self.pending / 'link'
+        link.symlink_to(path)
+        with self.assertRaises(OSError): load_action(link, os.geteuid())

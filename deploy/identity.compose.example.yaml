@@ -1,0 +1,41 @@
+# Dedicated example only. Inspect port usage and back up existing services first.
+services:
+  identity-db:
+    image: postgres:17.7-alpine
+    restart: unless-stopped
+    network_mode: host
+    env_file: ${IDENTITY_DB_ENV:?Set an absolute path to the private database environment file}
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=15432", "-c", "max_connections=30"]
+    volumes:
+      - identity_database:/var/lib/postgresql/data
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+  identity:
+    image: quay.io/keycloak/keycloak:26.7.5
+    restart: unless-stopped
+    network_mode: host
+    env_file: ${IDENTITY_ENV:?Set an absolute path to the private identity environment file}
+    environment:
+      KC_CACHE: local
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://127.0.0.1:15432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://${MCP_DOMAIN:?Set your public MCP hostname}/auth
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_HOST: 127.0.0.1
+      KC_HTTP_PORT: "18080"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_PROXY_TRUSTED_ADDRESSES: 127.0.0.1/32
+    command: ["start"]
+    depends_on:
+      - identity-db
+    mem_limit: 1400m
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  identity_database:

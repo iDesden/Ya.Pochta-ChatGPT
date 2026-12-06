@@ -1,0 +1,19 @@
+{
+    admin off
+}
+
+{$MCP_DOMAIN} {
+    @mcp path /mcp /.well-known/oauth-protected-resource/mcp
+    handle @mcp {
+        reverse_proxy 127.0.0.1:8765 {
+            header_up Host 127.0.0.1:8765
+        }
+    }
+    @identity path /auth/realms/mail/.well-known/* /auth/realms/mail/protocol/openid-connect/* /auth/realms/mail/login-actions/* /auth/resources/*
+    handle @identity {
+        reverse_proxy 127.0.0.1:18080
+    }
+    handle {
+        respond "Service is being configured" 503
+    }
+}

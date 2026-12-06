@@ -1,0 +1,24 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build test image
+        run: docker build -t yandex-mail-mcp:test .
+      - name: Run tests without external network access
+        run: >-
+          docker run --rm --network none --user 0:0
+          -v "$GITHUB_WORKSPACE:/suite:ro" -w /suite
+          --entrypoint python yandex-mail-mcp:test
+          -m unittest discover -s tests -v
+      - name: Verify disposable fresh installation
+        run: sudo sh tests/run-fresh-install.sh

@@ -1,0 +1,13 @@
+# Experimental override. Do not enable until OAuth write scopes, independent
+# owner approval, backups, and the complete deployment have been reviewed.
+# The private signing key is deliberately not mounted into this container.
+services:
+  mcp:
+    environment:
+      MCP_ENABLE_WRITE: "true"
+      MCP_APPROVAL_ROOT: /run/mcp-approval
+    volumes:
+      - ${MCP_APPROVAL_DIR:?Configure approval storage}/pending:/run/mcp-approval/pending
+      - ${MCP_APPROVAL_DIR:?Configure approval storage}/replay:/run/mcp-approval/replay
+      - ${MCP_APPROVAL_DIR:?Configure approval storage}/approved:/run/mcp-approval/approved:ro
+      - ${MCP_APPROVAL_DIR:?Configure approval storage}/owner-public.pem:/run/mcp-approval/owner-public.pem:ro

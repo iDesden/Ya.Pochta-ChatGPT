@@ -1,0 +1,110 @@
+"""Experimental action-bound approvals for opt-in MCP write tools.
+
+Approval signing must occur in an independent trusted owner-controlled process;
+the MCP service must never have access to the signing private key. Replay
+storage must be local, durable, private, and shared by all service instances.
+"""
+import base64
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from contextlib import closing
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+REQUIRED_SCOPE = {
+    'set_flag': 'mail:modify',
+    'move': 'mail:modify',
+    'trash': 'mail:modify',
+    'create_folder': 'mail:modify',
+    'rename_folder': 'mail:modify',
+    'save_draft': 'mail:modify',
+    'save_reply_draft': 'mail:modify',
+    'save_forward_draft': 'mail:modify',
+    'send': 'mail:send',
+    'reply': 'mail:send',
+    'forward': 'mail:send',
+}
+MAX_APPROVAL_AGE = 300
+
+
+def _validate_json(value, depth=0):
+    if depth > 16:
+        raise ValueError('Action is too deeply nested')
+    if value is None or type(value) in (str, bool, int):
+        return
+    if type(value) is list:
+        for item in value:
+            _validate_json(item, depth + 1)
+        return
+    if type(value) is dict and all(type(key) is str for key in value):
+        for item in value.values():
+            _validate_json(item, depth + 1)
+        return
+    raise ValueError('Invalid action data')
+
+
+def canonical(value):
+    _validate_json(value)
+    result = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+    if len(result) > 8_000_000:
+        raise ValueError('Action is too large')
+    return result
+
+
+def action_digest(action):
+    return hashlib.sha256(canonical(action)).hexdigest()
+
+
+def require_scope(token, action_name):
+    required = REQUIRED_SCOPE.get(action_name)
+    if not required or token is None or required not in token.scopes:
+        raise PermissionError('Missing permission for this action')
+    return required
+
+
+def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, action, owner, scope, db_path, now=None):
+    """Verify and consume exactly once, before the operation starts.
+
+    A consumed approval is never restored, including on errors or uncertain
+    delivery. It is not safe to retry an operation without separate review.
+    """
+    if not isinstance(public_key, Ed25519PublicKey) or type(statement) is not dict:
+        raise ValueError('Invalid approval')
+    fields = {'version', 'action_hash', 'owner', 'scope', 'issued_at', 'expires_at', 'nonce'}
+    if set(statement) != fields or type(statement['version']) is not int or statement['version'] != 1:
+        raise ValueError('Invalid approval')
+    if (type(action) is not dict or type(action.get('type')) is not str or
+            REQUIRED_SCOPE.get(action['type']) != scope or not isinstance(owner, str) or not owner):
+        raise ValueError('Invalid action authorization context')
+    current = int(time.time()) if now is None else now
+    issued, expiry = statement['issued_at'], statement['expires_at']
+    if (type(current) is not int or type(issued) is not int or type(expiry) is not int or
+            issued > current or expiry <= current or expiry <= issued or expiry - issued > MAX_APPROVAL_AGE):
+        raise ValueError('Approval expired or invalid')
+    nonce = statement['nonce']
+    if (not isinstance(nonce, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', nonce) or
+            statement['owner'] != owner or statement['scope'] != scope or
+            statement['action_hash'] != action_digest(action)):
+        raise ValueError('Approval does not match action')
+    try:
+        if not isinstance(signature, str) or len(signature) > 128:
+            raise ValueError('Invalid approval')
+        sig = base64.b64decode(signature, altchars=b'-_', validate=True)
+        public_key.verify(sig, canonical(statement))
+    except (ValueError, InvalidSignature) as exc:
+        raise ValueError('Invalid approval signature') from exc
+    nonce_hash = hashlib.sha256(nonce.encode('ascii')).hexdigest()
+    with closing(sqlite3.connect(db_path, timeout=30, isolation_level=None)) as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('CREATE TABLE IF NOT EXISTS used_approvals (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)')
+        db.execute('DELETE FROM used_approvals WHERE expires_at <= ?', (current,))
+        try:
+            db.execute('INSERT INTO used_approvals VALUES (?, ?)', (nonce_hash, expiry))
+        except sqlite3.IntegrityError as exc:
+            db.rollback()
+            raise ValueError('Approval already used') from exc
+        db.commit()

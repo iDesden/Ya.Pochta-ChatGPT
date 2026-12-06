@@ -1,0 +1,19 @@
+# Dedicated example: requires free host ports 80 and 443 and a public DNS record.
+# Do not start alongside another host-level web server without integration.
+services:
+  edge:
+    image: caddy:2.10.2
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      MCP_DOMAIN: ${MCP_DOMAIN:?Set your public MCP hostname}
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - edge_data:/data
+      - edge_config:/config
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+volumes:
+  edge_data:
+  edge_config:

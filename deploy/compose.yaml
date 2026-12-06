@@ -1,0 +1,31 @@
+services:
+  mcp:
+    image: yandex-mail-mcp:local
+    network_mode: host
+    user: "10001:10001"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    environment:
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:?Configure MCP_RESOURCE_URL}
+      OAUTH_ISSUER: ${OAUTH_ISSUER:?Configure OAUTH_ISSUER}
+      OAUTH_INTROSPECTION_URL: ${OAUTH_INTROSPECTION_URL:?Configure OAUTH_INTROSPECTION_URL}
+      OAUTH_INTROSPECTION_CLIENT_ID: ${OAUTH_INTROSPECTION_CLIENT_ID:?Configure OAUTH_INTROSPECTION_CLIENT_ID}
+      OAUTH_INTROSPECTION_SECRET_FILE: /run/mcp-secrets/introspection-secret
+      OAUTH_ALLOWED_SUBJECT: ${OAUTH_ALLOWED_SUBJECT:?Configure OAUTH_ALLOWED_SUBJECT}
+      YANDEX_MCP_CONFIG: ${YANDEX_MCP_CONFIG:-/var/lib/yandex-mail-mcp/personal/accounts.json}
+      MCP_PORT: "8765"
+    volumes:
+      - ${MAIL_MCP_DATA_DIR:-/var/lib/yandex-mail-mcp}:/var/lib/yandex-mail-mcp
+      - ${MAIL_MCP_SECRETS_DIR:-/etc/yandex-mail-mcp}:/run/mcp-secrets:ro
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
