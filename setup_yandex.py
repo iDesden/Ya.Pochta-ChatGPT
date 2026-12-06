@@ -6,7 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from yandex_token import new_authorization, exchange_code, initialize_store
+from yandex_token import new_authorization, exchange_code, initialize_store, load_encryption_key
 
 REDIRECT_URI = 'https://oauth.yandex.ru/verification_code'
 
@@ -21,7 +21,7 @@ def _write_private(path: Path, text: str):
 
 
 def configure_mailbox(*, destination, username, client_id, client_secret, code_reader,
-                      access='read', display=print, exchange=exchange_code):
+                      access='read', display=print, exchange=exchange_code, token_encryption_key_file=None):
     """Set up one owner-initiated mailbox. Credentials are never printed."""
     if os.name != 'posix':
         raise RuntimeError('Setup currently requires Linux with a private terminal')
@@ -37,6 +37,10 @@ def configure_mailbox(*, destination, username, client_id, client_secret, code_r
     scopes = {'read': 'mail:imap_ro', 'full': 'mail:imap_full mail:smtp'}
     if access not in scopes:
         raise ValueError('Invalid mailbox access mode')
+    if token_encryption_key_file is not None:
+        if not Path(token_encryption_key_file).is_absolute():
+            raise ValueError('Token encryption key path must be absolute')
+        load_encryption_key(token_encryption_key_file)
     url, _state, verifier = new_authorization(client_id, REDIRECT_URI, scope=scopes[access])
     display('Откройте ссылку ниже в браузере, войдите в Яндекс ID и разрешите доступ к почте:')
     display(url)
@@ -50,10 +54,12 @@ def configure_mailbox(*, destination, username, client_id, client_secret, code_r
     secret_path = dest / 'client-secret'
     store_path = dest / 'tokens.sqlite'
     _write_private(secret_path, client_secret + '\n')
-    initialize_store(store_path, token)
+    initialize_store(store_path, token, key_file=token_encryption_key_file)
     config = {'personal': {'email': username, 'auth_type': 'oauth_refresh',
                            'token_store_file': str(store_path), 'client_id': client_id,
                            'client_secret_file': str(secret_path)}}
+    if token_encryption_key_file is not None:
+        config['personal']['token_encryption_key_file'] = str(token_encryption_key_file)
     _write_private(dest / 'accounts.json', json.dumps(config, ensure_ascii=False, indent=2) + '\n')
     display('Учётные данные сохранены в отдельной закрытой папке. Не загружайте её на GitHub.')
     return dest / 'accounts.json'
@@ -63,6 +69,7 @@ def main():
     parser=argparse.ArgumentParser(description='Локальное подключение одного почтового ящика Яндекса')
     parser.add_argument('--destination', required=True, help='Новая закрытая папка для учётных данных')
     parser.add_argument('--access', choices=('read', 'full'), default='read', help='Права к Яндекс Почте: только чтение или полный IMAP и отправка SMTP')
+    parser.add_argument('--token-encryption-key-file', help='Абсолютный путь к отдельному файлу ключа шифрования токенов')
     args=parser.parse_args()
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise SystemExit('Запустите команду в собственном интерактивном терминале, не в чате и не через общий журнал.')
@@ -74,7 +81,8 @@ def main():
         client_id=input('Client ID приложения Яндекс OAuth: ').strip()
         client_secret=getpass.getpass('Секрет приложения Яндекс OAuth: ').strip()
         configure_mailbox(destination=args.destination, username=username, client_id=client_id,
-                          client_secret=client_secret, code_reader=getpass.getpass, access=args.access)
+                          client_secret=client_secret, code_reader=getpass.getpass, access=args.access,
+                          token_encryption_key_file=args.token_encryption_key_file)
     except (ValueError, RuntimeError, OSError) as exc:
         # Avoid displaying values or provider responses: these can contain sensitive data.
         raise SystemExit('Подключение не завершено. Проверьте настройки, права доступа и возможность создать новую папку.') from None

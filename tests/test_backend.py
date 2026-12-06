@@ -72,7 +72,7 @@ class BackendTests(unittest.TestCase):
                 with mail.connect('test'):
                     response = client.authenticate.call_args.args[1](None)
                     self.assertIn(b'Bearer fresh-token', response)
-                refresh.assert_called_once_with('/test/store', 'example', '/test/secret')
+                refresh.assert_called_once_with('/test/store', 'example', '/test/secret', key_file=None)
 
     def test_uid_validation(self):
         for bad in ("0", "1:*", "-1", "4294967296", "1 2"):

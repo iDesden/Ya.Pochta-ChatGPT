@@ -20,5 +20,12 @@ jobs:
           -v "$GITHUB_WORKSPACE:/suite:ro" -w /suite
           --entrypoint python yandex-mail-mcp:test
           -m unittest discover -s tests -v
+      - name: Verify encrypted storage as the unprivileged service user
+        run: >-
+          docker run --rm --network none --user 10001:10001 --read-only
+          --tmpfs /tmp:rw,noexec,nosuid,size=32m
+          -v "$GITHUB_WORKSPACE:/suite:ro" -w /suite
+          --entrypoint python yandex-mail-mcp:test
+          -m unittest discover -s tests -p test_encrypted_tokens.py -v
       - name: Verify disposable fresh installation
         run: sudo sh tests/run-fresh-install.sh

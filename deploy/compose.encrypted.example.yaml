@@ -1,0 +1,5 @@
+# Optional encryption key mount; the key must already exist and be readable by UID 10001.
+services:
+  mcp:
+    volumes:
+      - ${MAIL_MCP_TOKEN_KEYS_DIR:?Set the private key directory}:/run/token-keys:ro

@@ -34,9 +34,14 @@ def validate_accounts(data):
             raise ValueError("Invalid account configuration")
         if 'save_sent_copy' in value and type(value['save_sent_copy']) is not bool:
             raise ValueError('save_sent_copy must be a boolean')
+        if 'token_encryption_key_file' in value and (not isinstance(value['token_encryption_key_file'], str) or
+                not Path(value['token_encryption_key_file']).is_absolute()):
+            raise ValueError('Token encryption key path must be absolute')
         method = value.get("auth_type", "password")
         if method not in ("password", "oauth", "oauth_refresh"):
             raise ValueError("Unsupported mail authentication method")
+        if 'token_encryption_key_file' in value and method != 'oauth_refresh':
+            raise ValueError('Token encryption only applies to refresh-token storage')
         keys = {"password": ("email", "password_file"), "oauth": ("email", "oauth_token_file"),
                 "oauth_refresh": ("email", "token_store_file", "client_id", "client_secret_file")}[method]
         if not all(isinstance(value.get(x), str) and value[x] for x in keys):
@@ -198,7 +203,8 @@ class Mail:
         cfg = self.accounts[account]
         method = cfg.get("auth_type", "password")
         if method == "oauth_refresh":
-            secret = get_access_token(cfg["token_store_file"], cfg["client_id"], cfg["client_secret_file"])
+            secret = get_access_token(cfg["token_store_file"], cfg["client_id"], cfg["client_secret_file"],
+                                      key_file=cfg.get('token_encryption_key_file'))
         else:
             secret_file = cfg["oauth_token_file"] if method == "oauth" else cfg["password_file"]
             secret = Path(secret_file).read_text(encoding="utf-8").rstrip("\r\n")
