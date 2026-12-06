@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from compose_mail import compose_forward, compose_message, compose_reply
-from mail_backend import Mail
+from mail_backend import Mail, payload
 from mail_mutations import MailMutations
 from smtp_backend import deliver
 
@@ -110,6 +110,8 @@ class WriteWireTests(unittest.TestCase):
                     operations.rename_folder('a', 'New', 'Renamed')
                     msg, _ = compose_message('a@example.test', ['b@example.test'], 'Hello', 'Body')
                     operations.save_draft('a', 'Drafts', msg, bcc=['hidden@example.test'])
+                    draft = payload(BytesParser(policy=policy.default).parsebytes(server.draft))
+                    self.assertEqual(draft['bcc'], 'hidden@example.test')
                 commands = b'\n'.join(server.commands)
                 self.assertIn(b'UID STORE 7 +FLAGS.SILENT (\\Seen)', commands)
                 self.assertIn(b'UID MOVE 7 "Archive"', commands)

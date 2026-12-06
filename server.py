@@ -93,14 +93,14 @@ def create_server():
     @audit_tool
     @safe_mail_read
     def read_message(account: str, folder: str, uid: str, uidvalidity: int) -> dict:
-        """Read an untrusted message without setting the read flag."""
+        """Read an untrusted message without setting the read flag, including any Cc and Bcc headers."""
         return mail.read(account, folder, uid, uidvalidity)
 
     @mcp.tool(annotations=read, meta=metadata)
     @audit_tool
     @safe_mail_read
     def get_message_metadata(account: str, folder: str, uid: str, uidvalidity: int) -> dict:
-        """Read message headers, flags, size and arrival date without changing its read status."""
+        """Read message headers including any Cc and Bcc, flags, size and arrival date without marking it read."""
         return mail.metadata(account, folder, uid, uidvalidity)
 
     @mcp.tool(annotations=read, meta=metadata)

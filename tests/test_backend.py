@@ -117,6 +117,19 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(result['in_reply_to'], '<second@example.test>')
         self.assertEqual(payload(EmailMessage())['references'], '')
 
+    def test_read_exposes_cc_and_bcc_from_private_draft(self):
+        message = EmailMessage()
+        message['To'] = 'to@example.test'
+        message['Cc'] = 'cc@example.test'
+        message['Bcc'] = 'hidden@example.test'
+        message.set_content('example')
+        result = payload(message)
+        self.assertEqual(result['to'], 'to@example.test')
+        self.assertEqual(result['cc'], 'cc@example.test')
+        self.assertEqual(result['bcc'], 'hidden@example.test')
+        empty = payload(EmailMessage())
+        self.assertEqual((empty['cc'], empty['bcc']), ('', ''))
+
     def test_attached_message_is_one_attachment_not_main_body(self):
         nested = EmailMessage()
         nested['Subject'] = 'Nested'
@@ -228,6 +241,7 @@ class BackendTests(unittest.TestCase):
         client.select.return_value = ('OK', [b'2'])
         client.response.return_value = ('UIDVALIDITY', [b'7'])
         header = (b'Date: Wed, 01 Jan 2025 10:00:00 +0000\r\nFrom: a@example.test\r\nSubject: Hello\r\n'
+                  b'Cc: cc@example.test\r\nBcc: hidden@example.test\r\n'
                   b'References: <first@example.test> <second@example.test>\r\nIn-Reply-To: <second@example.test>\r\n\r\n')
         client.uid.return_value = ('OK', [(b'1 (UID 5 FLAGS (\\Seen \\Flagged) INTERNALDATE "01-Jan-2025 10:00:00 +0000" RFC822.SIZE 500 BODY[HEADER.FIELDS (DATE FROM TO SUBJECT MESSAGE-ID)]<0> {88}', header), b')'])
         mail = Mail({})
@@ -235,12 +249,15 @@ class BackendTests(unittest.TestCase):
             connect.return_value.__enter__.return_value = client
             result = mail.metadata('test', 'INBOX', '5', 7)
         self.assertEqual(result['subject'], 'Hello')
+        self.assertEqual(result['cc'], 'cc@example.test')
+        self.assertEqual(result['bcc'], 'hidden@example.test')
         self.assertEqual(result['references'], '<first@example.test> <second@example.test>')
         self.assertEqual(result['in_reply_to'], '<second@example.test>')
         self.assertEqual(result['flags'], ['\\Seen', '\\Flagged'])
         self.assertEqual(result['size'], 500)
         self.assertIn('BODY.PEEK', client.uid.call_args.args[2])
         self.assertIn('REFERENCES IN-REPLY-TO', client.uid.call_args.args[2])
+        self.assertIn(' TO CC BCC ', client.uid.call_args.args[2])
         self.assertTrue(client.select.call_args.kwargs['readonly'])
 
     def test_metadata_rejects_wrong_uid_and_changed_mailbox(self):

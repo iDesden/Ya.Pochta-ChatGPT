@@ -33,7 +33,8 @@ class Handler(socketserver.StreamRequestHandler):
                 self.wfile.write(b'* SEARCH 7 9\r\n'+tag+b' OK search\r\n')
             elif command.upper().startswith(b'UID FETCH 9 '):
                 if b'BODY.PEEK' not in command.upper(): raise AssertionError('Expected read-only fetch')
-                header=b'From: a@example.test\r\nSubject: Test\r\n\r\n'
+                if b' TO CC BCC ' not in command.upper(): raise AssertionError('Expected copy headers')
+                header=b'From: a@example.test\r\nCc: cc@example.test\r\nBcc: hidden@example.test\r\nSubject: Test\r\n\r\n'
                 response=b'* 2 FETCH (UID 9 FLAGS (\\Flagged) INTERNALDATE "01-Jan-2025 10:00:00 +0000" RFC822.SIZE 500 BODY[HEADER.FIELDS (DATE FROM TO SUBJECT MESSAGE-ID)]<0> {'+str(len(header)).encode()+b'}\r\n'
                 self.wfile.write(response+header+b')\r\n'+tag+b' OK fetch\r\n')
             elif command.upper().startswith(b'LOGOUT'):
@@ -71,6 +72,8 @@ class WireTests(unittest.TestCase):
                     with patch.object(mail,'connect',return_value=nullcontext(client)):
                         result=mail.metadata('demo','INBOX','9',42)
                     self.assertEqual(result['subject'],'Test')
+                    self.assertEqual(result['cc'],'cc@example.test')
+                    self.assertEqual(result['bcc'],'hidden@example.test')
                     self.assertEqual(result['flags'],['\\Flagged'])
                 finally: client.logout()
             finally: server.shutdown(); worker.join(timeout=5)
