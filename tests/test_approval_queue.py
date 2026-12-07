@@ -56,6 +56,46 @@ class QueueTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050)
         self.deliver.assert_called_once()
 
+    def test_status_checks_approval_without_consuming_it(self):
+        request_id = self.queue.submit(self.action)
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)['status'], 'awaiting_owner_approval')
+        self.approve(request_id)
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)['status'], 'approved')
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)['status'], 'approved')
+        self.assertEqual(self.queue.execute(self.token, request_id, expected_scope='mail:send', now=1050), {'accepted_count':1})
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)['status'], 'consumed')
+        self.deliver.assert_called_once()
+
+    def test_status_denies_wrong_owner_scope_and_changed_action(self):
+        request_id = self.queue.submit(self.action)
+        self.approve(request_id)
+        with self.assertRaises(PermissionError):
+            self.queue.status(SimpleNamespace(subject='other',scopes=['mail:send']), request_id, expected_scope='mail:send', now=1050)
+        with self.assertRaises(PermissionError):
+            self.queue.status(SimpleNamespace(subject='owner',scopes=['mail:read']), request_id, expected_scope='mail:send', now=1050)
+        with self.assertRaises(PermissionError):
+            self.queue.status(self.token, request_id, expected_scope='mail:modify', now=1050)
+        path = self.pending / (request_id + '.json')
+        path.write_text(json.dumps(self.action | {'subject':'changed'}),encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)
+        self.deliver.assert_not_called()
+
+    def test_status_denies_invalid_signature_and_reports_expired_or_clock_blocked(self):
+        import sqlite3
+        request_id = self.queue.submit(self.action)
+        self.approve(request_id)
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1400)['status'], 'expired_or_not_yet_valid')
+        with sqlite3.connect(self.queue.executor.replay_db) as db:
+            db.execute('INSERT INTO approval_clock VALUES (1,1100)')
+        self.assertEqual(self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)['status'], 'clock_blocked')
+        path = self.approved / (request_id + '.json')
+        data = json.loads(path.read_text()); data['signature'] = 'A' * 88
+        path.write_text(json.dumps(data)); path.chmod(0o640)
+        with self.assertRaises(ValueError):
+            self.queue.status(self.token, request_id, expected_scope='mail:send', now=1050)
+        self.deliver.assert_not_called()
+
     def test_modified_action_is_rejected(self):
         request_id = self.queue.submit(self.action)
         self.approve(request_id)

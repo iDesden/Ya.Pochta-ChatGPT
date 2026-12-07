@@ -9,9 +9,11 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import stat
+from contextlib import closing
 from pathlib import Path
-from approval_guard import REQUIRED_SCOPE, canonical
+from approval_guard import REQUIRED_SCOPE, canonical, require_scope, verify_approval
 
 MAX_BYTES = 8_000_000
 MAX_PENDING = 1000
@@ -80,3 +82,39 @@ class ApprovalQueue:
         if type(approval) is not dict or set(approval) != {'statement', 'signature'}:
             raise ValueError('Invalid approval file')
         return self.executor.execute(token, action, approval['statement'], approval['signature'], now=now)
+
+    def status(self, token, request_id, *, expected_scope, now=None):
+        """Report checked approval state without consuming or executing it.
+
+        This result is advisory: execution always repeats every security check.
+        """
+        action = self._read(self._path(self.pending_dir, request_id), self.pending_owner, 0o077)
+        if type(action) is not dict or type(action.get('type')) is not str:
+            raise ValueError('Invalid action')
+        scope = require_scope(token, action['type'])
+        if scope != expected_scope:
+            raise PermissionError('Wrong action permission')
+        if getattr(token, 'subject', None) != self.executor.owner:
+            raise PermissionError('Unauthorized owner')
+        try:
+            approval = self._read(self._path(self.approved_dir, request_id), self.approver_owner, 0o027)
+        except FileNotFoundError:
+            return {'status': 'awaiting_owner_approval'}
+        if type(approval) is not dict or set(approval) != {'statement', 'signature'}:
+            raise ValueError('Invalid approval file')
+        current, issued, expiry, nonce_hash = verify_approval(
+            self.executor.public_key, approval['statement'], approval['signature'],
+            action=action, owner=self.executor.owner, scope=scope, now=now)
+        uri = Path(self.executor.replay_db).absolute().as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+            clock = db.execute('SELECT last_seen FROM approval_clock WHERE id=1').fetchone()
+            used = db.execute('SELECT 1 FROM used_approvals WHERE nonce_hash=?', (nonce_hash,)).fetchone()
+        if used:
+            result = 'consumed'
+        elif clock is not None and current < clock[0]:
+            result = 'clock_blocked'
+        elif issued > current or expiry <= current:
+            result = 'expired_or_not_yet_valid'
+        else:
+            result = 'approved'
+        return {'status': result, 'note': 'Advisory only; execution rechecks authorization, signature, time and replay state.'}

@@ -10,7 +10,9 @@ from datetime import datetime, timezone
 
 TOOLS = frozenset({'list_accounts', 'list_folders', 'search_messages', 'read_message',
                    'get_message_metadata', 'get_attachment', 'get_forward_reference',
-                   'request_mail_change', 'request_mail_send', 'execute_mail_change', 'execute_mail_send'})
+                   'request_mail_change', 'request_mail_send', 'get_mail_change_approval_status',
+                   'get_mail_send_approval_status',
+                   'execute_mail_change', 'execute_mail_send'})
 HEX32 = re.compile(r'[0-9a-f]{32}\Z')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 MAX_LINE_BYTES = 16_384

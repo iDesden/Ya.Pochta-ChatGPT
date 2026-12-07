@@ -86,6 +86,10 @@ class MCPApprovalFlowTests(unittest.TestCase):
                     result = client.post('/mcp', json=rpc('request_mail_send', {'action':action}, 1), headers=headers).json()['result']
                     self.assertFalse(result.get('isError', False))
                     request_id = json.loads(result['content'][0]['text'])['request_id']
+                    result = client.post('/mcp', json=rpc('get_mail_send_approval_status', {'request_id':request_id}, 10), headers=headers).json()['result']
+                    self.assertEqual(json.loads(result['content'][0]['text'])['status'],'awaiting_owner_approval')
+                    result = client.post('/mcp', json=rpc('get_mail_send_approval_status', {'request_id':request_id}, 13), headers=editor_headers).json()['result']
+                    self.assertTrue(result.get('isError', False))
                     result = client.post('/mcp', json=rpc('execute_mail_send', {'request_id':request_id}, 2), headers=headers).json()['result']
                     self.assertTrue(result.get('isError', False))
                     self.assertEqual(smtp.recipients, [])
@@ -101,8 +105,13 @@ class MCPApprovalFlowTests(unittest.TestCase):
                     finally:
                         if slave is not None: os.close(slave)
                         os.close(master)
+                    result = client.post('/mcp', json=rpc('get_mail_send_approval_status', {'request_id':request_id}, 11), headers=headers).json()['result']
+                    self.assertEqual(json.loads(result['content'][0]['text'])['status'],'approved')
+                    self.assertNotIn('hidden@example.test', str(result))
                     result = client.post('/mcp', json=rpc('execute_mail_send', {'request_id':request_id}, 3), headers=headers).json()['result']
                     self.assertFalse(result.get('isError', False))
+                    result = client.post('/mcp', json=rpc('get_mail_send_approval_status', {'request_id':request_id}, 12), headers=headers).json()['result']
+                    self.assertEqual(json.loads(result['content'][0]['text'])['status'],'consumed')
                     result = client.post('/mcp', json=rpc('execute_mail_send', {'request_id':request_id}, 4), headers=headers).json()['result']
                     self.assertTrue(result.get('isError', False))
                     self.assertEqual(len(smtp.recipients), 2)

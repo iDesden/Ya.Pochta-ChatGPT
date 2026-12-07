@@ -96,6 +96,37 @@ def register_write_tools(mcp, queue, owner):
         except Exception:
             raise ValueError('Action could not be completed; check its status before retrying.') from None
 
+    def safe_status(request_id, scope, action_name):
+        try:
+            token = authorized(scope, action_name)
+            return queue.status(token, request_id, expected_scope=scope)
+        except Exception:
+            raise ValueError('Cannot check approval status; verify permissions and request ID.') from None
+
+    read_status = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
+
+    @mcp.tool(annotations=read_status, meta=metadata('mail:modify'))
+    @audit_tool(correlate=True)
+    def get_mail_change_approval_status(request_id: str) -> dict:
+        """Check approval of a mail modification without executing or consuming it.
+
+        An 'approved' status is advisory. execute_mail_change repeats all
+        authorization, signature, time and replay checks. Never retry an
+        uncertain action automatically.
+        """
+        return safe_status(request_id, 'mail:modify', 'set_flag')
+
+    @mcp.tool(annotations=read_status, meta=metadata('mail:send'))
+    @audit_tool(correlate=True)
+    def get_mail_send_approval_status(request_id: str) -> dict:
+        """Check approval of a send without executing or consuming it.
+
+        An 'approved' status is advisory. execute_mail_send repeats all
+        authorization, signature, time and replay checks. Never retry an
+        uncertain send automatically.
+        """
+        return safe_status(request_id, 'mail:send', 'send')
+
     @mcp.tool(annotations=write, meta=metadata('mail:modify'))
     @audit_tool(correlate=True)
     def request_mail_change(action: dict[str, Any]) -> dict:

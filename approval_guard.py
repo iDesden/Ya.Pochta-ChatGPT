@@ -82,12 +82,8 @@ def require_scope(token, action_name):
     return required
 
 
-def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, action, owner, scope, db_path, now=None):
-    """Verify and consume exactly once, before the operation starts.
-
-    A consumed approval is never restored, including on errors or uncertain
-    delivery. It is not safe to retry an operation without separate review.
-    """
+def verify_approval(public_key: Ed25519PublicKey, statement, signature, *, action, owner, scope, now=None):
+    """Verify the signed statement without consuming it or changing state."""
     if not isinstance(public_key, Ed25519PublicKey) or type(statement) is not dict:
         raise ValueError('Invalid approval')
     fields = {'version', 'action_hash', 'owner', 'scope', 'issued_at', 'expires_at', 'nonce'}
@@ -114,6 +110,17 @@ def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, acti
     except (ValueError, InvalidSignature) as exc:
         raise ValueError('Invalid approval signature') from exc
     nonce_hash = hashlib.sha256(nonce.encode('ascii')).hexdigest()
+    return current, issued, expiry, nonce_hash
+
+
+def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, action, owner, scope, db_path, now=None):
+    """Verify and consume exactly once, before the operation starts.
+
+    A consumed approval is never restored, including on errors or uncertain
+    delivery. It is not safe to retry an operation without separate review.
+    """
+    current, issued, expiry, nonce_hash = verify_approval(
+        public_key, statement, signature, action=action, owner=owner, scope=scope, now=now)
     # Never silently create a fresh database after loss of replay history.
     uri = Path(db_path).absolute().as_uri() + '?mode=rw'
     with closing(sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)) as db:
