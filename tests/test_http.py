@@ -7,7 +7,21 @@ from pathlib import Path
 from unittest.mock import patch
 from starlette.testclient import TestClient
 from mcp.server.auth.provider import AccessToken
-from server import create_server
+from server import create_server, PrivateFastMCP
+
+
+class ValidationPrivacyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_output_validation_failure_does_not_claim_action_was_not_executed(self):
+        server = PrivateFastMCP('validation-test')
+        calls = []
+        @server.tool()
+        def action() -> int:
+            calls.append(1)
+            return 'SYNTHETIC_PRIVATE_RESULT'
+        with self.assertRaisesRegex(ValueError, 'check action status before retrying') as error:
+            await server.call_tool('action', {})
+        self.assertEqual(calls, [1])
+        self.assertNotIn('SYNTHETIC_PRIVATE_RESULT', str(error.exception))
 
 class HTTPTests(unittest.TestCase):
     def test_read_tools_hide_provider_details_but_keep_safe_validation_errors(self):
@@ -141,6 +155,14 @@ class HTTPTests(unittest.TestCase):
                     self.assertTrue(client.post('/mcp', json=call, headers=headers).json()['result']['isError'])
                     queue.submit.assert_not_called()
                     headers['Authorization'] = 'Bearer sender'
+                    invalid_type = {'jsonrpc':'2.0','id':5,'method':'tools/call','params':{'name':'request_mail_send',
+                                    'arguments':{'action':'SYNTHETIC_PRIVATE_INPUT'}}}
+                    with self.assertLogs(level='INFO') as captured:
+                        malformed_result = client.post('/mcp', json=invalid_type, headers=headers).json()['result']
+                    self.assertTrue(malformed_result['isError'])
+                    self.assertNotIn('SYNTHETIC_PRIVATE_INPUT', json.dumps(malformed_result))
+                    self.assertNotIn('SYNTHETIC_PRIVATE_INPUT', '\n'.join(captured.output))
+                    queue.submit.assert_not_called()
                     invalid = {'jsonrpc':'2.0','id':4,'method':'tools/call','params':{'name':'request_mail_send',
                                'arguments':{'action':action | {'cc':False}}}}
                     self.assertTrue(client.post('/mcp', json=invalid, headers=headers).json()['result']['isError'])
