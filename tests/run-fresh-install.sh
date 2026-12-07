@@ -38,7 +38,7 @@ docker run -d --name "$kc" --network "container:$db" \
   -e KC_DB_URL=jdbc:postgresql://127.0.0.1:15432/keycloak -e KC_DB_USERNAME=keycloak \
   -e KC_HOSTNAME=https://localhost:19443/auth -e KC_HTTP_ENABLED=true -e KC_HTTP_HOST=127.0.0.1 \
   -e KC_HTTP_PORT=18080 -e KC_HTTP_RELATIVE_PATH=/auth -e KC_PROXY_HEADERS=xforwarded \
-  -e KC_PROXY_TRUSTED_ADDRESSES=127.0.0.1/32 quay.io/keycloak/keycloak:26.8.2-3 start >/dev/null
+  -e KC_PROXY_TRUSTED_ADDRESSES=127.0.0.1/32 quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 start >/dev/null
 i=0
 until docker run --rm --network "container:$db" --entrypoint python "$image" \
     -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18080/auth/realms/master',timeout=2)" >/dev/null 2>&1; do

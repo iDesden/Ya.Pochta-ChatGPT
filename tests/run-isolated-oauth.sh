@@ -38,7 +38,7 @@ EOF
 docker run -d --name "$identity" --network none \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=test-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=temporary-test-password \
   -e KC_HTTP_PORT=19091 -e KC_HOSTNAME=https://localhost:19443 -e KC_PROXY_HEADERS=xforwarded \
-  quay.io/keycloak/keycloak:26.8.2-3 start-dev >/dev/null
+  quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 start-dev >/dev/null
 docker run -d --name "$proxy" --network "container:$identity" \
   -v "$dir:/certs:ro" yandex-mail-mcp-caddy:2.11.9-sec caddy run --config /certs/Caddyfile >/dev/null
 i=0

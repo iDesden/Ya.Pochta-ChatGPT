@@ -18,7 +18,7 @@ services:
     security_opt:
       - no-new-privileges:true
   identity:
-    image: quay.io/keycloak/keycloak:26.8.2-3
+    image: quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     restart: unless-stopped
     network_mode: host
     env_file: ${IDENTITY_ENV:?Set an absolute path to the private identity environment file}
