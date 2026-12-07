@@ -86,7 +86,7 @@ def register_write_tools(mcp, queue, owner):
             raise ValueError('Action could not be completed; check its status before retrying.') from None
 
     @mcp.tool(annotations=write, meta=metadata('mail:modify'))
-    @audit_tool
+    @audit_tool(correlate=True)
     def request_mail_change(action: dict[str, Any]) -> dict:
         """Prepare one mail modification for independent owner review; does not modify mail.
 
@@ -115,7 +115,7 @@ def register_write_tools(mcp, queue, owner):
         return safe_submit(action, 'mail:modify')
 
     @mcp.tool(annotations=write, meta=metadata('mail:send'))
-    @audit_tool
+    @audit_tool(correlate=True)
     def request_mail_send(action: dict[str, Any]) -> dict:
         """Prepare a send, reply or forward for independent owner review; does not send.
 
@@ -131,13 +131,13 @@ def register_write_tools(mcp, queue, owner):
         return safe_submit(action, 'mail:send')
 
     @mcp.tool(annotations=write, meta=metadata('mail:modify'))
-    @audit_tool
+    @audit_tool(correlate=True)
     def execute_mail_change(request_id: str) -> dict:
         """Execute a separately approved modification once. Never execute without owner approval."""
         return safe_execute(request_id, 'mail:modify', 'set_flag')
 
     @mcp.tool(annotations=write, meta=metadata('mail:send'))
-    @audit_tool
+    @audit_tool(correlate=True)
     def execute_mail_send(request_id: str) -> dict:
         """Send once after approval. SMTP may accept only some recipients.
 

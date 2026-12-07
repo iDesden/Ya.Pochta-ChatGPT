@@ -48,6 +48,35 @@ class AuditTests(unittest.TestCase):
         with patch('audit.logger.info', side_effect=OSError), patch('audit.sys.stderr.write', side_effect=OSError):
             self.assertEqual(action(), 'accepted')
 
+    def test_write_request_reference_links_calls_without_recording_identifier_or_content(self):
+        request_id = 'a' * 64
+        @audit_tool(correlate=True)
+        def prepare(action):
+            return {'request_id': request_id, 'body': action['body']}
+        @audit_tool(correlate=True)
+        def execute(request_id):
+            raise ValueError('PRIVATE_ERROR')
+        with self.assertLogs('mail.audit', level='INFO') as captured:
+            prepare({'body':'PRIVATE_BODY'})
+            with self.assertRaises(ValueError):
+                execute(request_id=request_id)
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        self.assertEqual(events[0]['request_ref'], events[1]['request_ref'])
+        self.assertEqual(events[1]['outcome'], 'error')
+        self.assertNotIn(request_id, str(events))
+        self.assertNotIn('PRIVATE_BODY', str(events))
+        self.assertNotIn('PRIVATE_ERROR', str(events))
+
+    def test_invalid_request_identifier_is_not_logged_or_correlated(self):
+        @audit_tool(correlate=True)
+        def execute(request_id):
+            return 'ok'
+        with self.assertLogs('mail.audit', level='INFO') as captured:
+            execute('PRIVATE_IDENTIFIER')
+        event = json.loads(captured.records[0].getMessage())
+        self.assertNotIn('request_ref', event)
+        self.assertNotIn('PRIVATE_IDENTIFIER', str(event))
+
 class AuthenticationAuditTests(unittest.IsolatedAsyncioTestCase):
     async def test_unexpected_error_is_recorded_without_exception_or_token(self):
         @audit_authentication

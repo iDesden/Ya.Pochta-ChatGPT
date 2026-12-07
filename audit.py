@@ -1,7 +1,9 @@
 """Minimal operational audit; deliberately excludes mailbox identifiers and content."""
 import functools
+import hashlib
 import json
 import logging
+import re
 import sys
 import time
 import uuid
@@ -37,14 +39,27 @@ def audit_authentication(fn):
     return wrapped
 
 
-def audit_tool(fn):
+def _request_reference(value):
+    # Request identifiers are 256-bit random values, not message content.
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value):
+        return None
+    return hashlib.sha256(bytes.fromhex(value)).hexdigest()
+
+
+def audit_tool(fn=None, *, correlate=False):
+    if fn is None:
+        return lambda decorated: audit_tool(decorated, correlate=correlate)
     @functools.wraps(fn)
     def wrapped(*args, **kwargs):
         operation_id = uuid.uuid4().hex
         started = time.monotonic()
         outcome = 'ok'
+        reference = _request_reference(kwargs.get('request_id', args[0] if args else None)) if correlate else None
         try:
-            return fn(*args, **kwargs)
+            result = fn(*args, **kwargs)
+            if correlate and reference is None and isinstance(result, dict):
+                reference = _request_reference(result.get('request_id'))
+            return result
         except Exception:
             outcome = 'error'
             raise
@@ -52,5 +67,7 @@ def audit_tool(fn):
             event = {'event': 'mcp_tool', 'id': operation_id, 'tool': fn.__name__, 'outcome': outcome,
                      'time': datetime.now(timezone.utc).isoformat(),
                      'duration_ms': int((time.monotonic() - started) * 1000)}
+            if reference is not None:
+                event['request_ref'] = reference
             _emit(event)
     return wrapped

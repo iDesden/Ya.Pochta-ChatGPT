@@ -167,12 +167,17 @@ class HTTPTests(unittest.TestCase):
                                'arguments':{'action':action | {'cc':False}}}}
                     self.assertTrue(client.post('/mcp', json=invalid, headers=headers).json()['result']['isError'])
                     queue.submit.assert_not_called()
-                    result = client.post('/mcp', json=call, headers=headers).json()['result']
-                    self.assertFalse(result.get('isError', False))
-                    queue.submit.assert_called_once_with(action)
-                    queue.execute.side_effect = OSError('private-value-from-provider')
-                    run = {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'execute_mail_send','arguments':{'request_id':'a'*64}}}
-                    result = client.post('/mcp', json=run, headers=headers).json()['result']
+                    with self.assertLogs('mail.audit', level='INFO') as captured:
+                        result = client.post('/mcp', json=call, headers=headers).json()['result']
+                        self.assertFalse(result.get('isError', False))
+                        queue.submit.assert_called_once_with(action)
+                        queue.execute.side_effect = OSError('private-value-from-provider')
+                        run = {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'execute_mail_send','arguments':{'request_id':'a'*64}}}
+                        result = client.post('/mcp', json=run, headers=headers).json()['result']
+                    events = [json.loads(record.getMessage()) for record in captured.records]
+                    self.assertEqual(len(events), 2)
+                    self.assertEqual(events[0]['request_ref'], events[1]['request_ref'])
+                    self.assertNotIn('a'*64, str(events))
                     self.assertTrue(result['isError'])
                     self.assertNotIn('private-value-from-provider', json.dumps(result))
                     from approval_guard import ApprovalClockRollback
