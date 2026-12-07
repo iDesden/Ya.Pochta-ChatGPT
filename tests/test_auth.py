@@ -1,5 +1,6 @@
 import time
 import unittest
+import json
 import httpx
 from auth import IntrospectionVerifier
 
@@ -19,6 +20,15 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         result = await self.verifier(BASE).verify_token("token")
         self.assertEqual(result.subject, "owner")
         self.assertEqual(result.resource, RESOURCE)
+
+    async def test_rejection_audit_contains_no_token_or_identity(self):
+        with self.assertLogs('mail.audit', level='INFO') as captured:
+            result = await self.verifier(BASE | {'active': False}).verify_token('PRIVATE_TEST_TOKEN')
+        self.assertIsNone(result)
+        event = json.loads(captured.records[0].getMessage())
+        self.assertEqual((event['event'], event['outcome']), ('mcp_authentication', 'rejected'))
+        self.assertNotIn('PRIVATE_TEST_TOKEN', str(event))
+        self.assertNotIn('owner', str(event))
 
     async def test_rejects_bad_claims(self):
         for patch in ({"active": False}, {"iss": "https://wrong.test"}, {"aud": "https://wrong.test"}, {"sub": "other"}, {"scope": "mail:write"}, {"exp": 1}, {"exp": True}, {"nbf": int(time.time()) + 600}, {"nbf": True}, {"client_id": ""}):

@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlparse
 import httpx
 from mcp.server.auth.provider import AccessToken
+from audit import audit_authentication
 
 class IntrospectionVerifier:
     def __init__(self, *, url, client_id, client_secret, issuer, resource, subject, scope="mail:read", transport=None):
@@ -19,6 +20,7 @@ class IntrospectionVerifier:
         self.issuer, self.resource, self.subject, self.scope = issuer, resource, subject, scope
         self.transport = transport
 
+    @audit_authentication
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token or len(token) > 16384:
             return None

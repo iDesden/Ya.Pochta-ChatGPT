@@ -2,7 +2,7 @@ import inspect
 import json
 import unittest
 from unittest.mock import patch
-from audit import audit_tool
+from audit import audit_authentication, audit_tool
 
 class AuditTests(unittest.TestCase):
     def test_records_success_without_arguments_or_results(self):
@@ -47,5 +47,25 @@ class AuditTests(unittest.TestCase):
             return 'accepted'
         with patch('audit.logger.info', side_effect=OSError), patch('audit.sys.stderr.write', side_effect=OSError):
             self.assertEqual(action(), 'accepted')
+
+class AuthenticationAuditTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unexpected_error_is_recorded_without_exception_or_token(self):
+        @audit_authentication
+        async def verify(token):
+            raise RuntimeError('PRIVATE_VERIFIER_DETAILS')
+        with self.assertLogs('mail.audit', level='INFO') as captured:
+            with self.assertRaises(RuntimeError):
+                await verify('PRIVATE_TEST_TOKEN')
+        event = json.loads(captured.records[0].getMessage())
+        self.assertEqual(event['outcome'], 'error')
+        self.assertNotIn('PRIVATE_TEST_TOKEN', str(event))
+        self.assertNotIn('PRIVATE_VERIFIER_DETAILS', str(event))
+
+    async def test_log_failure_does_not_change_rejection(self):
+        @audit_authentication
+        async def verify(token):
+            return None
+        with patch('audit.logger.info', side_effect=OSError), patch('audit.sys.stderr.write'):
+            self.assertIsNone(await verify('PRIVATE_TEST_TOKEN'))
 
 if __name__ == '__main__': unittest.main()
