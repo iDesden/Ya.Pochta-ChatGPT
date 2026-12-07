@@ -388,7 +388,8 @@ class Mail:
         if len(raw) > 5_000_000:
             raise ValueError('Original message exceeds forwarding size limit')
         return {'subject': str(source.get('Subject', '')), 'sha256': hashlib.sha256(raw).hexdigest(),
-                'size': len(raw), 'warning': 'The complete original, including its attachments and headers, will be forwarded.'}
+                'size': len(raw), 'warning': 'Forwarding includes the original headers and attachments. '
+                'The serialized .eml may differ from the original IMAP bytes and may invalidate signatures.'}
 
     def attachment(self, account, folder, uid, uidvalidity, index):
         if type(index) is not int or index < 0:

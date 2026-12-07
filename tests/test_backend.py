@@ -63,6 +63,16 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(reference['subject'], 'Example')
         self.assertNotIn('Private body', str(reference))
 
+    def test_forward_reference_discloses_possible_reserialization(self):
+        original = b'Subject: ' + b'long header ' * 20 + b'\r\n\r\nSynthetic body\r\n'
+        source = email.message_from_bytes(original, policy=policy.default)
+        mail = Mail({})
+        with patch.object(mail, 'raw', return_value=source):
+            reference = mail.forward_reference('test', 'INBOX', '7', 42)
+        self.assertNotEqual(reference['sha256'], hashlib.sha256(original).hexdigest())
+        self.assertIn('may differ', reference['warning'])
+        self.assertIn('invalidate signatures', reference['warning'])
+
     def test_xoauth2_format_and_control_characters(self):
         self.assertEqual(xoauth2_response('mail@example.test', 'token'), b'user=mail@example.test\x01auth=Bearer token\x01\x01')
         for username, token in [('mail@example.test', 'token\x01extra'), ('name\r\n', 'token'), ('mail@example.test', '')]:
