@@ -29,6 +29,14 @@ jobs:
           -v "$GITHUB_WORKSPACE:/suite:ro" -w /suite
           --entrypoint python yandex-mail-mcp:test
           -m unittest discover -s tests -p test_encrypted_tokens.py -v
+      - name: Verify mail account isolation over local TLS
+        run: >-
+          docker run --rm --network none --add-host imap.yandex.ru:127.0.0.1
+          --user 0:0 --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m
+          -e MCP_TEST_MULTI_IMAP_ISOLATED=1
+          -v "$GITHUB_WORKSPACE:/suite:ro" -w /suite
+          --entrypoint python yandex-mail-mcp:test
+          -m unittest discover -s tests -p test_multi_account_tls.py -v
       - name: Verify disposable fresh installation
         run: sudo sh tests/run-fresh-install.sh
       - name: Verify isolated OAuth and fake SMTP
