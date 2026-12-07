@@ -13,6 +13,28 @@ from unittest.mock import patch, MagicMock
 from mail_backend import checked_uid, load_accounts, payload, quote_mailbox, encode_mailbox, decode_mailbox, parse_folder_record, xoauth2_response, Mail
 
 class BackendTests(unittest.TestCase):
+    def test_raw_fetch_requires_matching_uid_for_size_and_message(self):
+        client = MagicMock()
+        client.select.return_value = ('OK', [b'1'])
+        client.response.return_value = ('UIDVALIDITY', [b'42'])
+        mail = Mail({})
+        body = b'Subject: Test\r\n\r\nUID 999 in message content'
+        with patch.object(mail, 'connect') as connect:
+            connect.return_value.__enter__.return_value = client
+            client.uid.side_effect = [('OK', [b'1 (UID 7 RFC822.SIZE 50)']),
+                                      ('OK', [(b'1 (BODY[] {50}', body), b' UID 7)'])]
+            message = mail.raw('account', 'INBOX', '7', 42)
+            self.assertEqual(str(message['Subject']), 'Test')
+            self.assertEqual(client.uid.call_args_list[0].args, ('fetch', '7', '(UID RFC822.SIZE)'))
+            self.assertEqual(client.uid.call_args_list[1].args, ('fetch', '7', '(UID BODY.PEEK[])'))
+            for bad_size, bad_body in ((True, False), (False, True)):
+                client.uid.reset_mock()
+                size = b'1 (UID 8 RFC822.SIZE 50)' if bad_size else b'1 (UID 7 RFC822.SIZE 50)'
+                trailer = b' UID 8)' if bad_body else b' UID 7)'
+                client.uid.side_effect = [('OK', [size]), ('OK', [(b'1 (BODY[] {50}', body), trailer])]
+                with self.assertRaisesRegex(ValueError, 'identity could not be verified'):
+                    mail.raw('account', 'INBOX', '7', 42)
+
     def test_only_connection_creation_is_retried(self):
         with tempfile.TemporaryDirectory() as d:
             secret = Path(d) / 'secret'

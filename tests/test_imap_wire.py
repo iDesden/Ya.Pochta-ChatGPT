@@ -31,6 +31,12 @@ class Handler(socketserver.StreamRequestHandler):
                 self.server.received=self.rfile.read(int(literal.group(1)))
                 if self.rfile.read(2) != b'\r\n': raise AssertionError('Missing literal terminator')
                 self.wfile.write(b'* SEARCH 7 9\r\n'+tag+b' OK search\r\n')
+            elif command.upper().startswith(b'UID FETCH 7 ') and b'RFC822.SIZE' in command.upper():
+                self.wfile.write(b'* 1 FETCH (UID 7 RFC822.SIZE 64)\r\n'+tag+b' OK fetch\r\n')
+            elif command.upper().startswith(b'UID FETCH 7 ') and b'BODY.PEEK[]' in command.upper():
+                message=b'Subject: Synthetic\r\n\r\nTest body'
+                uid = str(getattr(self.server, 'body_uid', 7)).encode('ascii')
+                self.wfile.write(b'* 1 FETCH (BODY[] {'+str(len(message)).encode()+b'}\r\n'+message+b' UID '+uid+b')\r\n'+tag+b' OK fetch\r\n')
             elif command.upper().startswith(b'UID FETCH 9 '):
                 if b'BODY.PEEK' not in command.upper(): raise AssertionError('Expected read-only fetch')
                 if b' TO CC BCC ' not in command.upper(): raise AssertionError('Expected copy headers')
@@ -44,6 +50,22 @@ class Handler(socketserver.StreamRequestHandler):
             self.wfile.flush()
 
 class WireTests(unittest.TestCase):
+    def test_read_checks_uid_even_when_server_places_it_after_literal(self):
+        with socketserver.TCPServer(('127.0.0.1',0),Handler) as server:
+            worker=threading.Thread(target=server.serve_forever,daemon=True); worker.start()
+            try:
+                client=imaplib.IMAP4('127.0.0.1',server.server_address[1],timeout=5)
+                client.login('demo','fake-password')
+                try:
+                    mail=Mail({})
+                    with patch.object(mail,'connect',return_value=nullcontext(client)):
+                        self.assertEqual(mail.read('demo','INBOX','7',42)['subject'], 'Synthetic')
+                        server.body_uid = 8
+                        with self.assertRaisesRegex(ValueError, 'identity could not be verified'):
+                            mail.read('demo','INBOX','7',42)
+                finally: client.logout()
+            finally: server.shutdown(); worker.join(timeout=5)
+
     def test_list_and_select_unicode_folder(self):
         with socketserver.TCPServer(('127.0.0.1',0),Handler) as server:
             worker=threading.Thread(target=server.serve_forever,daemon=True); worker.start()

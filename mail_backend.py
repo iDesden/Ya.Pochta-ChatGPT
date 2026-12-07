@@ -135,6 +135,17 @@ def checked_uid(uid):
     return value
 
 
+def _require_fetch_uid(rows, uid):
+    # IMAP may place UID before or after a literal. Inspect response metadata,
+    # never the message bytes, and reject ambiguous or mismatched responses.
+    fragments = [row[0] if isinstance(row, tuple) and len(row) == 2 else row for row in rows if row]
+    meta = b' '.join(fragment for fragment in fragments if isinstance(fragment, bytes))
+    found = re.findall(rb'\bUID\s+(\d+)\b', meta, re.IGNORECASE)
+    if found != [uid.encode('ascii')]:
+        raise ValueError('Message fetch identity could not be verified')
+    return meta
+
+
 def xoauth2_response(username, token):
     """Build Yandex's SASL XOAUTH2 response; imaplib applies base64 itself."""
     if not username or not token or any(ord(c) < 33 or ord(c) > 126 for c in username + token):
@@ -318,14 +329,18 @@ class Mail:
         with self.connect(account) as client:
             if self.select(client, folder) != uidvalidity:
                 raise ValueError("Mailbox UIDVALIDITY changed; search again")
-            status, rows = client.uid("fetch", uid, "(RFC822.SIZE)")
+            status, rows = client.uid("fetch", uid, "(UID RFC822.SIZE)")
             if status != "OK" or not rows or not rows[0]:
                 raise ValueError("Message not found")
-            match = re.search(rb"RFC822.SIZE\s+(\d+)", rows[0])
+            meta = _require_fetch_uid(rows, uid)
+            match = re.search(rb"\bRFC822\.SIZE\s+(\d+)\b", meta, re.IGNORECASE)
             if not match or int(match.group(1)) > MAX_MESSAGE:
                 raise ValueError("Message is too large or size unavailable")
-            status, rows = client.uid("fetch", uid, "(BODY.PEEK[])")
-            chunks = [r[1] for r in rows if isinstance(r, tuple)] if status == "OK" else []
+            status, rows = client.uid("fetch", uid, "(UID BODY.PEEK[])")
+            if status != "OK" or not rows:
+                raise ValueError("Message fetch failed or exceeded size limit")
+            _require_fetch_uid(rows, uid)
+            chunks = [r[1] for r in rows if isinstance(r, tuple) and len(r) == 2]
             if len(chunks) != 1 or len(chunks[0]) > MAX_MESSAGE:
                 raise ValueError("Message fetch failed or exceeded size limit")
             return email.message_from_bytes(chunks[0], policy=policy.default)
