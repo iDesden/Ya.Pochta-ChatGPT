@@ -2,6 +2,8 @@ import os
 import base64
 import sqlite3
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +20,7 @@ from create_token_key import create_key
 from setup_yandex import configure_mailbox
 from migrate_token_store import migrate
 from encrypt_client_secret import encrypt_copy
+from restore_client_secret import restore_copy
 from mail_backend import Mail
 from compose_mail import compose_message
 from smtp_backend import deliver
@@ -157,6 +160,37 @@ class EncryptedTokenTests(unittest.TestCase):
         link.symlink_to(self.secret)
         with self.assertRaises(OSError):
             encrypt_copy(link, self.root / 'another.enc', self.key)
+
+    def test_explicit_plaintext_recovery_requires_valid_key_and_never_overwrites(self):
+        encrypted = self.root / 'client-secret.enc'
+        create_encrypted_client_secret(encrypted, 'secret-for-recovery', key_file=self.key)
+        self.secret.unlink()
+        wrong = self.root / 'wrong-key'
+        create_key(wrong)
+        with self.assertRaises(ValueError):
+            restore_copy(encrypted, self.secret, wrong)
+        self.assertFalse(self.secret.exists())
+        restore_copy(encrypted, self.secret, self.key)
+        self.assertEqual(self.secret.read_text(), 'secret-for-recovery\n')
+        self.assertEqual(self.secret.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileExistsError):
+            restore_copy(encrypted, self.secret, self.key)
+        self.assertEqual(self.secret.read_text(), 'secret-for-recovery\n')
+
+    def test_recovery_cli_requires_explicit_plaintext_acknowledgement(self):
+        encrypted = self.root / 'client-secret.enc'
+        self.secret.unlink()
+        create_encrypted_client_secret(encrypted, 'secret-for-cli-test', key_file=self.key)
+        cli = Path(__file__).resolve().parents[1] / 'restore_client_secret.py'
+        command = [sys.executable, str(cli), '--source', str(encrypted), '--destination', str(self.secret),
+                   '--key-file', str(self.key)]
+        denied = subprocess.run(command, capture_output=True, check=False)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertFalse(self.secret.exists())
+        accepted = subprocess.run(command + ['--acknowledge-plaintext'], capture_output=True, check=False)
+        self.assertEqual(accepted.returncode, 0)
+        self.assertNotIn(b'secret-for-cli-test', accepted.stdout + accepted.stderr)
+        self.assertEqual(self.secret.read_text(), 'secret-for-cli-test\n')
 
     def test_imap_and_smtp_use_encrypted_client_secret_for_refresh(self):
         db = self.root / 'token.sqlite'
