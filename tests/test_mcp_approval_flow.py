@@ -44,7 +44,7 @@ class MCPApprovalFlowTests(unittest.TestCase):
                    'YANDEX_MCP_CONFIG':str(root / 'accounts.json'), 'MCP_ENABLE_WRITE':'true', 'MCP_APPROVAL_ROOT':str(root)}
             class Verifier:
                 async def verify_token(self, token):
-                    scopes = ['mail:read'] + (['mail:send'] if token == 'sender' else [])
+                    scopes = ['mail:read'] + (['mail:send'] if token == 'sender' else []) + (['mail:modify'] if token == 'editor' else [])
                     return AccessToken(token=token, client_id='test', scopes=scopes, expires_at=int(time.time())+600,
                                        resource=env['MCP_RESOURCE_URL'], subject='owner')
             def fake_delivery(account, message, envelope):
@@ -72,6 +72,17 @@ class MCPApprovalFlowTests(unittest.TestCase):
                 return {'jsonrpc':'2.0','id':request_id,'method':'tools/call','params':{'name':name,'arguments':args}}
             with patch.dict(os.environ, env, clear=True), patch('server.IntrospectionVerifier', return_value=Verifier()), patch('write_tools.build_queue', return_value=queue):
                 with TestClient(create_server().streamable_http_app(), base_url='http://127.0.0.1:8765') as client:
+                    invalid = {'type':'save_reply_draft','account':'personal','folder':'Drafts',
+                               'to':['to@example.test'],'cc':[],'bcc':[],'original_subject':'Test',
+                               'original_message_id':'<test@example.test>','references':'',
+                               'body':'synthetic-private-body','attachments':[]}
+                    editor_headers = headers | {'Authorization':'Bearer editor'}
+                    response = client.post('/mcp', json=rpc('request_mail_change', {'action':invalid}, 0), headers=editor_headers)
+                    result = response.json()['result']
+                    self.assertTrue(result.get('isError', False))
+                    self.assertIn('reference fields must be lists', result['content'][0]['text'])
+                    self.assertNotIn('synthetic-private-body', response.text)
+                    self.assertEqual(list(pending.iterdir()), [])
                     result = client.post('/mcp', json=rpc('request_mail_send', {'action':action}, 1), headers=headers).json()['result']
                     self.assertFalse(result.get('isError', False))
                     request_id = json.loads(result['content'][0]['text'])['request_id']

@@ -68,6 +68,17 @@ def register_write_tools(mcp, queue, owner):
     def safe_submit(action, scope):
         try:
             return submit(action, scope)
+        except ValueError as exc:
+            # Only fixed validation messages may reach a client. In particular,
+            # never include submitted values, paths or provider responses.
+            safe_errors = {
+                'Invalid action parameters',
+                'Recipient, attachment and reference fields must be lists',
+                'Invalid flag; use seen, flagged, answered or draft and boolean enabled',
+            }
+            if type(exc) is ValueError and str(exc) in safe_errors:
+                raise ValueError(str(exc)) from None
+            raise ValueError('Cannot prepare action; check permission and parameters.') from None
         except Exception:
             # Do not expose paths, credentials, or provider replies to the client.
             raise ValueError('Cannot prepare action; check permission and parameters.') from None
