@@ -1,5 +1,6 @@
 import email
 import hashlib
+import sqlite3
 import tempfile
 import unittest
 from email import policy
@@ -29,6 +30,8 @@ class GuardedActionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        from approval_guard import initialize_replay_db
+        initialize_replay_db(Path(self.tmp.name) / 'used.sqlite')
         self.key = Ed25519PrivateKey.generate()
         self.mail = SimpleNamespace(accounts={'personal': {'email': 'sender@example.test'}})
         self.send = MagicMock(return_value={'accepted_count': 1})
@@ -47,6 +50,13 @@ class GuardedActionTests(unittest.TestCase):
         self.assertEqual(self.run_action(), {'accepted_count': 1})
         with self.assertRaises(ValueError): self.run_action()
         self.send.assert_called_once()
+
+    def test_missing_replay_database_blocks_delivery(self):
+        Path(self.executor.replay_db).unlink()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.run_action()
+        self.send.assert_not_called()
+        self.assertFalse(Path(self.executor.replay_db).exists())
 
     def test_read_only_other_owner_and_changed_action_rejected_before_delivery(self):
         with self.assertRaises(PermissionError):

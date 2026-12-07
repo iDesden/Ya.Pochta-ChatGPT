@@ -7,10 +7,12 @@ storage must be local, durable, private, and shared by all service instances.
 import base64
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
 from contextlib import closing
+from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -33,6 +35,16 @@ MAX_APPROVAL_AGE = 300
 
 class ApprovalClockRollback(ValueError):
     """The server clock is earlier than a previously verified approval."""
+
+
+def initialize_replay_db(path):
+    """Create new replay state once; never replace existing state."""
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('CREATE TABLE used_approvals (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)')
+        db.execute('CREATE TABLE approval_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_seen INTEGER NOT NULL)')
+        db.commit()
 
 
 def _validate_json(value, depth=0):
@@ -102,10 +114,10 @@ def consume_approval(public_key: Ed25519PublicKey, statement, signature, *, acti
     except (ValueError, InvalidSignature) as exc:
         raise ValueError('Invalid approval signature') from exc
     nonce_hash = hashlib.sha256(nonce.encode('ascii')).hexdigest()
-    with closing(sqlite3.connect(db_path, timeout=30, isolation_level=None)) as db:
+    # Never silently create a fresh database after loss of replay history.
+    uri = Path(db_path).absolute().as_uri() + '?mode=rw'
+    with closing(sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)) as db:
         db.execute('BEGIN IMMEDIATE')
-        db.execute('CREATE TABLE IF NOT EXISTS used_approvals (nonce_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)')
-        db.execute('CREATE TABLE IF NOT EXISTS approval_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_seen INTEGER NOT NULL)')
         row = db.execute('SELECT last_seen FROM approval_clock WHERE id=1').fetchone()
         if row is not None and current < row[0]:
             db.rollback()

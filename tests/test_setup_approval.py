@@ -24,6 +24,9 @@ class SetupApprovalTests(unittest.TestCase):
             self.assertEqual(public.read_bytes(), key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(public.stat().st_mode), 0o640)
+            replay = root / 'replay' / 'used.sqlite'
+            self.assertEqual(stat.S_IMODE(replay.stat().st_mode), 0o600)
+            self.assertEqual(replay.stat().st_uid, uid)
             with self.assertRaises(FileExistsError): initialize(root, uid, gid)
             self.assertEqual(private.read_bytes(), raw_private)
             child = os.fork()

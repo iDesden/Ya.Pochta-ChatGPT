@@ -25,6 +25,9 @@ class IsolationTests(unittest.TestCase):
             pending, approved = root / 'pending', root / 'approved'
             pending.mkdir(mode=0o700)
             os.chown(pending, uid, gid)
+            from approval_guard import initialize_replay_db
+            initialize_replay_db(pending / 'used.sqlite')
+            os.chown(pending / 'used.sqlite', uid, gid)
             approved.mkdir(mode=0o750)
             os.chown(approved, 0, gid)
             private = root / 'owner-private.pem'

@@ -23,6 +23,8 @@ class QueueTests(unittest.TestCase):
         self.approved.mkdir(mode=0o750)
         self.key = Ed25519PrivateKey.generate()
         self.deliver = MagicMock(return_value={'accepted_count': 1})
+        from approval_guard import initialize_replay_db
+        initialize_replay_db(root / 'used.sqlite')
         mail = SimpleNamespace(accounts={'personal': {'email': 'sender@example.test'}})
         executor = ApprovedActions(mail, owner='owner', public_key=self.key.public_key(),
                                    replay_db=str(root / 'used.sqlite'), delivery=self.deliver)

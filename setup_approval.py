@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from approval_guard import initialize_replay_db
 
 
 def _write_new(path, data, *, mode, uid, gid):
@@ -54,6 +55,9 @@ def initialize(destination, service_uid, service_gid):
     os.chmod(approved, 0o750)
     _write_new(dest / 'owner-private.pem', private, mode=0o600, uid=0, gid=0)
     _write_new(dest / 'owner-public.pem', public, mode=0o640, uid=0, gid=service_gid)
+    replay_db = dest / 'replay' / 'used.sqlite'
+    initialize_replay_db(replay_db)
+    os.chown(replay_db, service_uid, service_gid)
     return dest
 
 

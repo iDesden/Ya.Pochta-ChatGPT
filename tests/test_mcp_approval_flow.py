@@ -51,6 +51,8 @@ class MCPApprovalFlowTests(unittest.TestCase):
                 def factory(_host, _port, *, timeout, context):
                     return smtplib.SMTP('127.0.0.1', smtp.server_address[1], timeout=timeout)
                 return deliver(account, message, envelope, smtp_factory=factory)
+            from approval_guard import initialize_replay_db
+            initialize_replay_db(root / 'used.sqlite')
             executor = ApprovedActions(Mail(accounts), owner='owner', public_key=key.public_key(),
                                        replay_db=str(root / 'used.sqlite'), delivery=fake_delivery)
             original_lstat = Path.lstat

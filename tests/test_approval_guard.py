@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from approval_guard import action_digest, canonical, consume_approval, require_scope
+from approval_guard import action_digest, canonical, consume_approval, require_scope, initialize_replay_db
 from approval_issue import issue
 
 
@@ -16,6 +16,7 @@ class ApprovalTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.db = str(Path(self.dir.name) / 'used.sqlite')
+        initialize_replay_db(self.db)
         self.key = Ed25519PrivateKey.generate()
         self.action = {'type': 'send', 'account': 'example', 'to': ['recipient@example.test'], 'body': 'hello'}
         self.statement = {'version': 1, 'action_hash': action_digest(self.action), 'owner': 'owner',
@@ -37,6 +38,14 @@ class ApprovalTests(unittest.TestCase):
     def test_signed_approval_is_single_use(self):
         self.consume()
         with self.assertRaisesRegex(ValueError, 'already used'): self.consume()
+
+    def test_missing_or_uninitialized_replay_state_fails_closed(self):
+        self.consume()
+        Path(self.db).unlink()
+        with self.assertRaises(sqlite3.OperationalError): self.consume()
+        self.assertFalse(Path(self.db).exists())
+        Path(self.db).touch()
+        with self.assertRaises(sqlite3.OperationalError): self.consume()
 
     def test_used_approval_stays_consumed_after_later_action_and_clock_rollback(self):
         self.consume(now=1050)
