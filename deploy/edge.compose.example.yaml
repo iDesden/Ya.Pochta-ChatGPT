@@ -2,7 +2,10 @@
 # Do not start alongside another host-level web server without integration.
 services:
   edge:
-    image: caddy:2.11.9
+    image: yandex-mail-mcp-caddy:2.11.9-sec
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.caddy
     restart: unless-stopped
     network_mode: host
     environment:

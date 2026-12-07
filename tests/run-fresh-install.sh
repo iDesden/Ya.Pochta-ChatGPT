@@ -3,6 +3,8 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 image=${MCP_TEST_IMAGE:-yandex-mail-mcp:test}
+docker build --pull -t yandex-mail-mcp-postgres:17.12-sec -f "$root/deploy/Dockerfile.postgres" "$root" >/dev/null
+docker build --pull -t yandex-mail-mcp-caddy:2.11.9-sec -f "$root/deploy/Dockerfile.caddy" "$root" >/dev/null
 dir=$(mktemp -d /tmp/ya-mail-install.XXXXXX)
 suffix=${dir##*.}
 db=ya-install-db-$suffix
@@ -26,7 +28,7 @@ docker run --rm --network none --user 0:0 --read-only \
 docker volume create "$volume" >/dev/null
 docker run -d --name "$db" --network none --env-file "$dir/private-parent/private/database.env" \
   -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -v "$volume:/var/lib/postgresql/data" \
-  postgres:17.12-alpine postgres -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections=30 >/dev/null
+  yandex-mail-mcp-postgres:17.12-sec postgres -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections=30 >/dev/null
 i=0
 until docker exec "$db" pg_isready -h 127.0.0.1 -p 15432 -U keycloak >/dev/null 2>&1; do
   i=$((i+1)); [ "$i" -lt 50 ] || { echo 'PostgreSQL failed to start' >&2; exit 1; }; sleep 1
@@ -61,7 +63,7 @@ awk '/^\{\$MCP_DOMAIN\} \{/ { print "https://localhost:19443 {"; print " tls /ce
      { gsub(/127[.]0[.]0[.]1:8765/, "127.0.0.1:18765"); print }' \
   "$root/deploy/Caddyfile.example" > "$dir/certs/Caddyfile"
 docker run -d --name "$edge" --network "container:$db" -v "$dir/certs:/certs:ro" \
-  caddy:2.11.9 caddy run --config /certs/Caddyfile >/dev/null
+  yandex-mail-mcp-caddy:2.11.9-sec caddy run --config /certs/Caddyfile >/dev/null
 mkdir -m 700 "$dir/data"
 chown 10001:10001 "$dir/data"
 printf '%s\n' '{"test":{"email":"test@example.test","auth_type":"oauth","oauth_token_file":"/data/token"}}' > "$dir/data/accounts.json"

@@ -3,6 +3,7 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 image=${MCP_TEST_IMAGE:-yandex-mail-mcp:test}
+docker build --pull -t yandex-mail-mcp-caddy:2.11.9-sec -f "$root/deploy/Dockerfile.caddy" "$root" >/dev/null
 dir=$(mktemp -d /tmp/ya-pochta-oauth.XXXXXX)
 suffix=${dir##*.}
 identity=ya-pochta-identity-$suffix
@@ -39,7 +40,7 @@ docker run -d --name "$identity" --network none \
   -e KC_HTTP_PORT=19091 -e KC_HOSTNAME=https://localhost:19443 -e KC_PROXY_HEADERS=xforwarded \
   quay.io/keycloak/keycloak:26.8.2-3 start-dev >/dev/null
 docker run -d --name "$proxy" --network "container:$identity" \
-  -v "$dir:/certs:ro" caddy:2.11.9 caddy run --config /certs/Caddyfile >/dev/null
+  -v "$dir:/certs:ro" yandex-mail-mcp-caddy:2.11.9-sec caddy run --config /certs/Caddyfile >/dev/null
 i=0
 while [ "$i" -lt 50 ]; do
   if docker run --rm --network "container:$identity" --entrypoint python "$image" \
