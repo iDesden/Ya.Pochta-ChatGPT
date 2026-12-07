@@ -365,13 +365,13 @@ class Mail:
         if status != "OK" or not rows:
             raise ValueError("Metadata fetch failed")
         headers = [row[1] for row in rows if isinstance(row, tuple) and len(row) == 2]
-        fragments = [row[0] if isinstance(row, tuple) else row for row in rows if row]
-        meta = b" ".join(fragment for fragment in fragments if isinstance(fragment, bytes))
-        found_uid = re.search(rb"\bUID\s+(\d+)\b", meta, re.IGNORECASE)
+        # As with full-message fetches, reject ambiguous IMAP responses that
+        # name more than one UID instead of trusting the first match.
+        meta = _require_fetch_uid(rows, uid)
         flags = re.search(rb"\bFLAGS\s*\(([^)]*)\)", meta, re.IGNORECASE)
         size = re.search(rb"\bRFC822\.SIZE\s+(\d+)", meta, re.IGNORECASE)
         internal_date = re.search(rb'\bINTERNALDATE\s+"([^"\r\n]+)"', meta, re.IGNORECASE)
-        if not found_uid or found_uid.group(1).decode('ascii') != uid or not flags or not size or not internal_date or len(headers) != 1 or len(headers[0]) > 32768:
+        if not flags or not size or not internal_date or len(headers) != 1 or len(headers[0]) > 32768:
             raise ValueError("Incomplete message metadata")
         header = email.message_from_bytes(headers[0], policy=policy.default)
         return {"uid": uid, "uidvalidity": uidvalidity, "flags": flags.group(1).decode('ascii', errors='replace').split(),

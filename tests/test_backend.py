@@ -301,6 +301,18 @@ class BackendTests(unittest.TestCase):
         self.assertIn(' TO CC BCC ', client.uid.call_args.args[2])
         self.assertTrue(client.select.call_args.kwargs['readonly'])
 
+    def test_metadata_rejects_multiple_uid_claims(self):
+        client = MagicMock()
+        client.select.return_value = ('OK', [b'1'])
+        client.response.return_value = ('UIDVALIDITY', [b'7'])
+        mail = Mail({})
+        for extra in (b'UID 6', b'UID 5'):
+            client.uid.return_value = ('OK', [(b'1 (UID 5 FLAGS () INTERNALDATE "01-Jan-2025 10:00:00 +0000" RFC822.SIZE 5 ' + extra, b'Subject: x\r\n\r\n'), b')'])
+            with self.subTest(extra=extra), patch.object(mail, 'connect') as connect:
+                connect.return_value.__enter__.return_value = client
+                with self.assertRaises(ValueError):
+                    mail.metadata('test', 'INBOX', '5', 7)
+
     def test_metadata_rejects_wrong_uid_and_changed_mailbox(self):
         client = MagicMock()
         client.select.return_value = ('OK', [b'1'])
