@@ -73,6 +73,17 @@ class GuardedActionTests(unittest.TestCase):
             self.run_action(action=self.action | {'unexpected': 'extra'})
         self.send.assert_not_called()
 
+    def test_approval_is_bound_to_sender_account(self):
+        self.mail.accounts['second'] = {'email': 'other-sender@example.test'}
+        with self.assertRaises(ValueError):
+            self.run_action(action=self.action | {'account': 'second'})
+        self.send.assert_not_called()
+        self.run_action()
+        account, message, envelope = self.send.call_args.args
+        self.assertEqual(account['email'], 'sender@example.test')
+        self.assertEqual(str(message['From']), 'sender@example.test')
+        self.assertEqual(envelope['from'], 'sender@example.test')
+
     def test_action_schema_rejects_non_list_recipient_fields_before_approval(self):
         for field in ('to', 'cc', 'bcc', 'attachments'):
             for value in (None, False, '', {}, ()):

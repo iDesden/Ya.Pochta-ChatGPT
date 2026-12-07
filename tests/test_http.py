@@ -78,7 +78,7 @@ class HTTPTests(unittest.TestCase):
             p = Path(temp)
             (p / 'secret').write_text('test-secret', encoding='utf-8')
             (p / 'password').write_text('test-mail-password', encoding='utf-8')
-            (p / 'accounts.json').write_text(json.dumps({'owner': {'email':'test@yandex.ru', 'password_file':str(p / 'password')}}), encoding='utf-8')
+            (p / 'accounts.json').write_text(json.dumps({'owner': {'email':'test@example.test', 'password_file':str(p / 'password')}}), encoding='utf-8')
             env = {'OAUTH_ISSUER':'https://identity.example.test/', 'MCP_RESOURCE_URL':'https://mcp.example.test/mcp', 'OAUTH_INTROSPECTION_URL':'https://identity.example.test/introspect', 'OAUTH_INTROSPECTION_CLIENT_ID':'test-client', 'OAUTH_INTROSPECTION_SECRET_FILE':str(p / 'secret'), 'OAUTH_ALLOWED_SUBJECT':'owner', 'YANDEX_MCP_CONFIG':str(p / 'accounts.json')}
             class FakeVerifier:
                 async def verify_token(self, token):
@@ -112,7 +112,7 @@ class HTTPTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)
             (p / 'secret').write_text('test-secret')
-            (p / 'accounts.json').write_text(json.dumps({'owner': {'email':'test@yandex.ru', 'password_file':'/fake'}}))
+            (p / 'accounts.json').write_text(json.dumps({'owner': {'email':'test@example.test', 'password_file':'/fake'}}))
             env = {'OAUTH_ISSUER':'https://identity.example.test/', 'MCP_RESOURCE_URL':'https://mcp.example.test/mcp',
                    'OAUTH_INTROSPECTION_URL':'https://identity.example.test/introspect', 'OAUTH_INTROSPECTION_CLIENT_ID':'test-client',
                    'OAUTH_INTROSPECTION_SECRET_FILE':str(p / 'secret'), 'OAUTH_ALLOWED_SUBJECT':'owner',

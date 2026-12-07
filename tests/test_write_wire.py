@@ -1,4 +1,5 @@
 """Protocol tests using local fake servers and test-only credentials."""
+import base64
 import imaplib
 import smtplib
 import socketserver
@@ -151,6 +152,27 @@ class WriteWireTests(unittest.TestCase):
             self.assertEqual(result['refused_recipients'], ['hidden@example.test'])
             self.assertNotIn('private fake rejection', str(result))
             self.assertNotIn(b'hidden@example.test', server.message)
+
+    def test_smtp_attachment_round_trip_preserves_bytes_and_private_recipients(self):
+        with fake_server(SMTPHandler) as server, tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'token'
+            path.write_text('fake-token')
+            account = {'email': 'sender@example.test', 'auth_type': 'oauth', 'oauth_token_file': str(path)}
+            binary = bytes(range(256)) + b'\x00\xff\r\n'
+            message, envelope = compose_message(
+                'sender@example.test', ['to@example.test'], 'Проверка вложения', 'Текст',
+                cc=['copy@example.test'], bcc=['hidden@example.test'],
+                attachments=[{'filename': 'проверка.bin', 'base64': base64.b64encode(binary).decode('ascii')}])
+            def factory(_host, _port, *, timeout, context):
+                return smtplib.SMTP('127.0.0.1', server.server_address[1], timeout=timeout)
+            result = deliver(account, message, envelope, smtp_factory=factory)
+            parsed = BytesParser(policy=policy.default).parsebytes(server.message)
+            attachment = list(parsed.iter_attachments())[0]
+            self.assertEqual(attachment.get_filename(), 'проверка.bin')
+            self.assertEqual(attachment.get_payload(decode=True), binary)
+            self.assertEqual(str(parsed['Cc']), 'copy@example.test')
+            self.assertIsNone(parsed['Bcc'])
+            self.assertIn('hidden@example.test', result['accepted_recipients'])
 
     def test_reply_and_forward_drafts_on_imap_wire(self):
         with fake_server(IMAPHandler) as server:
