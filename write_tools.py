@@ -108,6 +108,9 @@ def register_write_tools(mcp, queue, owner):
         attachments. Recipient and attachment fields are lists; use [] if empty.
         For save_reply_draft use type, account, folder, to, cc, bcc,
         original_subject, original_message_id, references, body, attachments.
+        references must be a list of Message-ID strings, not a string; when
+        the source metadata has an empty References header, use []. Otherwise
+        split the header into its individual Message-ID values.
         For save_forward_draft use type, account, folder, to, cc, bcc,
         original_subject, source_folder, source_uid, source_uidvalidity,
         original_sha256 and body. Obtain source details from get_forward_reference.
@@ -125,6 +128,9 @@ def register_write_tools(mcp, queue, owner):
         source_folder, source_uid, source_uidvalidity, original_subject and
         original_sha256 obtained from get_forward_reference. The entire original
         message, including headers and attachments, is forwarded as an .eml file.
+        For replies references must be a list of Message-ID strings: use []
+        when the source References header is empty, otherwise split the header
+        into its individual Message-ID values. Never pass a single string.
         Attachments use {'filename': ..., 'base64': ...}; use [] when absent.
         The user must review the exact request independently before execution.
         """
