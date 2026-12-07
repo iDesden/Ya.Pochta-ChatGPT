@@ -1,4 +1,4 @@
-"""Experimental SMTP delivery backend; not exposed through MCP.
+"""Experimental SMTP delivery backend for the guarded MCP write tools.
 
 Callers must enforce authorization, obtain approval for the exact message,
 and handle uncertain delivery without an automatic retry.
