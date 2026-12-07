@@ -1,22 +1,28 @@
 import os
 import base64
 import sqlite3
+import shutil
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import httpx
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from create_token_key import create_key
 from setup_yandex import configure_mailbox
 from migrate_token_store import migrate
+from encrypt_client_secret import encrypt_copy
 from mail_backend import Mail
 from compose_mail import compose_message
 from smtp_backend import deliver
-from yandex_token import get_access_token, initialize_store
+from yandex_token import (get_access_token, initialize_store, create_encrypted_client_secret,
+                          load_encrypted_client_secret)
 
 
 @unittest.skipUnless(os.name == 'posix', 'Requires POSIX file permissions')
@@ -52,7 +58,7 @@ class EncryptedTokenTests(unittest.TestCase):
         create_key(wrong)
         with self.assertRaises(ValueError):
             get_access_token(db, 'client', self.secret, key_file=wrong, now=101)
-        with sqlite3.connect(db) as connection:
+        with closing(sqlite3.connect(db)) as connection, connection:
             connection.execute("UPDATE encrypted_token SET ciphertext = x'00' WHERE id = 1")
         with self.assertRaises(ValueError):
             get_access_token(db, 'client', self.secret, key_file=self.key, now=101)
@@ -99,9 +105,101 @@ class EncryptedTokenTests(unittest.TestCase):
         import json
         config = json.loads(config_path.read_text())['personal']
         self.assertEqual(config['token_encryption_key_file'], str(self.key))
+        self.assertTrue(config['client_secret_encrypted'])
+        self.assertFalse((account / 'client-secret').exists())
+        secret_path = account / 'client-secret.enc'
+        self.assertNotIn(b'synthetic-secret', secret_path.read_bytes())
+        self.assertEqual(secret_path.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(b'sensitive-refresh', (account / 'tokens.sqlite').read_bytes())
-        self.assertEqual(get_access_token(account / 'tokens.sqlite', 'test-client', account / 'client-secret',
-                                          key_file=self.key, now=1), 'sensitive-access')
+        self.assertEqual(get_access_token(account / 'tokens.sqlite', 'test-client', secret_path,
+                                          key_file=self.key, encrypted_client_secret=True, now=1), 'sensitive-access')
+
+    def test_encrypted_client_secret_authenticates_and_fails_closed(self):
+        encrypted = self.root / 'client-secret.enc'
+        db = self.root / 'token.sqlite'
+        create_encrypted_client_secret(encrypted, 'secret-for-test', key_file=self.key)
+        import json
+        record = json.loads(encrypted.read_text())
+        with self.assertRaises(InvalidTag):
+            AESGCM(self.key.read_bytes()).decrypt(base64.b64decode(record['nonce']),
+                base64.b64decode(record['ciphertext']), b'ya-pochta-oauth-client-secret-v1')
+        initialize_store(db, {'access_token':'old', 'refresh_token':'refresh', 'expires_at':1}, key_file=self.key)
+        def handler(request):
+            self.assertEqual(request.headers['authorization'], 'Basic ' + base64.b64encode(b'client:secret-for-test').decode())
+            return httpx.Response(200, json={'access_token':'new','refresh_token':'rotated','token_type':'bearer','expires_in':500})
+        self.assertEqual(get_access_token(db, 'client', encrypted, key_file=self.key, encrypted_client_secret=True,
+                                          transport=httpx.MockTransport(handler), now=100), 'new')
+        wrong = self.root / 'wrong-key'
+        create_key(wrong)
+        with self.assertRaises(ValueError):
+            load_encrypted_client_secret(encrypted, key_file=wrong)
+        with self.assertRaises(FileExistsError):
+            create_encrypted_client_secret(encrypted, 'another', key_file=self.key)
+        with self.assertRaises(ValueError):
+            get_access_token(db, 'client', encrypted, encrypted_client_secret=True, now=100)
+        data = bytearray(encrypted.read_bytes())
+        data[len(data) // 2] ^= 1
+        encrypted.write_bytes(data)
+        with self.assertRaises(ValueError):
+            load_encrypted_client_secret(encrypted, key_file=self.key)
+
+    def test_existing_client_secret_can_be_copied_without_plaintext_or_overwrite(self):
+        encrypted = self.root / 'client-secret.enc'
+        self.secret.chmod(0o600)
+        before = self.secret.read_bytes()
+        encrypt_copy(self.secret, encrypted, self.key)
+        self.assertEqual(self.secret.read_bytes(), before)
+        self.assertNotIn(before, encrypted.read_bytes())
+        self.assertEqual(load_encrypted_client_secret(encrypted, key_file=self.key), before.decode())
+        with self.assertRaises(FileExistsError):
+            encrypt_copy(self.secret, encrypted, self.key)
+        link = self.root / 'secret-link'
+        link.symlink_to(self.secret)
+        with self.assertRaises(OSError):
+            encrypt_copy(link, self.root / 'another.enc', self.key)
+
+    def test_imap_and_smtp_use_encrypted_client_secret_for_refresh(self):
+        db = self.root / 'token.sqlite'
+        encrypted = self.root / 'client-secret.enc'
+        create_encrypted_client_secret(encrypted, 'synthetic-secret', key_file=self.key)
+        initialize_store(db, {'access_token':'valid', 'refresh_token':'refresh',
+                              'expires_at':int(time.time()) + 3600}, key_file=self.key)
+        account = {'email':'owner@example.test', 'auth_type':'oauth_refresh', 'client_id':'client',
+                   'token_store_file':str(db), 'client_secret_file':str(encrypted),
+                   'token_encryption_key_file':str(self.key), 'client_secret_encrypted':True}
+        client = MagicMock()
+        with patch('mail_backend.imaplib.IMAP4_SSL', return_value=client):
+            with Mail({'personal':account}).connect('personal'):
+                self.assertIn(b'Bearer valid', client.authenticate.call_args.args[1](None))
+        smtp = MagicMock()
+        smtp.docmd.return_value = (235, b'ok')
+        smtp.sendmail.return_value = {}
+        message, envelope = compose_message('owner@example.test', ['recipient@example.test'], 'Test', 'Text')
+        self.assertEqual(deliver(account, message, envelope, smtp_factory=lambda *a, **k: smtp)['accepted_count'], 1)
+
+    def test_encrypted_secret_and_token_restore_then_refresh(self):
+        db = self.root / 'token.sqlite'
+        encrypted = self.root / 'client-secret.enc'
+        create_encrypted_client_secret(encrypted, 'secret-for-restore', key_file=self.key)
+        initialize_store(db, {'access_token':'expired', 'refresh_token':'refresh-for-restore',
+                              'expires_at':1}, key_file=self.key)
+        restored = self.root / 'restored'
+        restored.mkdir(mode=0o700)
+        for source in (db, encrypted, self.key):
+            shutil.copyfile(source, restored / source.name)
+            (restored / source.name).chmod(0o600)
+        def handler(request):
+            expected = base64.b64encode(b'client:secret-for-restore').decode()
+            self.assertEqual(request.headers['authorization'], 'Basic ' + expected)
+            self.assertIn(b'refresh_token=refresh-for-restore', request.content)
+            return httpx.Response(200, json={'access_token':'restored-access', 'refresh_token':'rotated',
+                                            'token_type':'bearer', 'expires_in':500})
+        result = get_access_token(restored / db.name, 'client', restored / encrypted.name,
+                                  key_file=restored / self.key.name, encrypted_client_secret=True,
+                                  transport=httpx.MockTransport(handler), now=100)
+        self.assertEqual(result, 'restored-access')
+        self.assertNotIn(b'secret-for-restore', (restored / encrypted.name).read_bytes())
+        self.assertNotIn(b'restored-access', (restored / db.name).read_bytes())
 
     def test_migration_creates_encrypted_copy_without_modifying_original(self):
         original = self.root / 'original.sqlite'
@@ -124,7 +222,7 @@ class EncryptedTokenTests(unittest.TestCase):
         original = self.root / 'original.sqlite'
         destination = self.root / 'copy.sqlite'
         initialize_store(original, {'access_token':'a', 'refresh_token':'b', 'expires_at':500})
-        with sqlite3.connect(original, isolation_level=None) as db:
+        with closing(sqlite3.connect(original, isolation_level=None)) as db:
             db.execute('BEGIN EXCLUSIVE')
             with self.assertRaises(sqlite3.OperationalError):
                 migrate(original, destination, self.key)

@@ -2,6 +2,7 @@ import base64
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -116,7 +117,7 @@ class ApprovalTests(unittest.TestCase):
                 self.assertIn('clock', str(exc))
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(attempt, zip(approvals, (1050, 1051))))
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute('SELECT last_seen FROM approval_clock WHERE id=1').fetchone()[0], 1051)
 
     def test_rejects_noncanonical_data(self):

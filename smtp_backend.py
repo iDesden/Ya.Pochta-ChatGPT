@@ -77,8 +77,11 @@ def deliver(account, message, envelope, *, smtp_factory=YandexSMTPSSL):
         raise ValueError('Blind recipients must not appear in message headers')
     method = account.get('auth_type', 'password')
     if method == 'oauth_refresh':
+        options = {'key_file': account.get('token_encryption_key_file')}
+        if 'client_secret_encrypted' in account:
+            options['encrypted_client_secret'] = account['client_secret_encrypted']
         secret = get_access_token(account['token_store_file'], account['client_id'], account['client_secret_file'],
-                                  key_file=account.get('token_encryption_key_file'))
+                                  **options)
     elif method in ('oauth', 'password'):
         key = 'oauth_token_file' if method == 'oauth' else 'password_file'
         secret = Path(account[key]).read_text(encoding='utf-8').rstrip('\r\n')

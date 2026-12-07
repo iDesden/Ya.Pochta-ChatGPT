@@ -7,6 +7,7 @@ from pathlib import Path
 from combine_accounts import combine
 from mail_backend import load_accounts
 from create_token_key import create_key
+from yandex_token import create_encrypted_client_secret, load_encrypted_client_secret
 
 
 @unittest.skipUnless(os.name == 'posix', 'Private POSIX permissions required')
@@ -60,6 +61,29 @@ class CombineAccountsTests(unittest.TestCase):
         other = self.output_dir / 'other.json'
         with self.assertRaises(OSError): combine([('work',self.first)],other)
         self.assertFalse(other.exists())
+
+    def test_two_encrypted_client_secrets_stay_separate(self):
+        for source, value in ((self.first, 'first-synthetic-secret'), (self.second, 'second-synthetic-secret')):
+            key = self.root / (source.parent.name + '-key')
+            create_key(key)
+            encrypted = source.parent / 'client-secret.enc'
+            create_encrypted_client_secret(encrypted, value, key_file=key)
+            config = json.loads(source.read_text())
+            config['personal'].update({'client_secret_file': str(encrypted),
+                                       'client_secret_encrypted': True,
+                                       'token_encryption_key_file': str(key)})
+            source.write_text(json.dumps(config))
+            source.chmod(0o600)
+        self.assertEqual(combine([('work',self.first),('private',self.second)],self.output),2)
+        accounts = load_accounts(self.output)
+        for alias, expected in (('work','first-synthetic-secret'), ('private','second-synthetic-secret')):
+            entry = accounts[alias]
+            self.assertTrue(entry['client_secret_encrypted'])
+            self.assertEqual(load_encrypted_client_secret(entry['client_secret_file'],
+                             key_file=entry['token_encryption_key_file']), expected)
+        with self.assertRaises(ValueError):
+            load_encrypted_client_secret(accounts['work']['client_secret_file'],
+                                         key_file=accounts['private']['token_encryption_key_file'])
 
     def test_rejects_unsafe_permissions_symlink_and_outside_credentials(self):
         config = json.loads(self.first.read_text())

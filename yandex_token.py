@@ -12,11 +12,20 @@ from pathlib import Path
 from urllib.parse import urlencode
 import httpx
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 AUTHORIZE_URL = 'https://oauth.yandex.ru/authorize'
 TOKEN_URL = 'https://oauth.yandex.ru/token'
 TOKEN_AAD = b'ya-pochta-token-store-v1'
+SECRET_AAD = b'ya-pochta-oauth-client-secret-v1'
+
+
+def _client_secret_key(key):
+    # Keep nonce domains separate from the token database even when one
+    # separately stored master key protects both files.
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=SECRET_AAD).derive(key)
 
 
 def load_encryption_key(path):
@@ -47,6 +56,50 @@ def _open_token(nonce, ciphertext, key):
         return _validated_token(json.loads(raw))
     except (InvalidTag, ValueError, TypeError, UnicodeError) as exc:
         raise ValueError('Cannot decrypt token store; check the encryption key') from exc
+
+
+def create_encrypted_client_secret(path, secret, *, key_file):
+    """Create a new encrypted client-secret file without overwriting existing data."""
+    if (not isinstance(secret, str) or not secret or len(secret) > 4096 or
+            any(ord(c) < 33 or ord(c) > 126 for c in secret)):
+        raise ValueError('Invalid OAuth application secret')
+    key = load_encryption_key(key_file)
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(_client_secret_key(key)).encrypt(nonce, secret.encode('ascii'), SECRET_AAD)
+    payload = json.dumps({'version': 1, 'nonce': base64.b64encode(nonce).decode('ascii'),
+                          'ciphertext': base64.b64encode(ciphertext).decode('ascii')},
+                         separators=(',', ':')).encode('ascii')
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def load_encrypted_client_secret(path, *, key_file):
+    """Decrypt an authenticated secret file, failing closed on errors."""
+    key = load_encryption_key(key_file)
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.geteuid()) or
+                info.st_mode & 0o027 or info.st_nlink != 1 or info.st_size > 8192):
+            raise ValueError('Unsafe encrypted client secret')
+        raw = stream.read(8193)
+    try:
+        value = json.loads(raw)
+        if type(value) is not dict or set(value) != {'version', 'nonce', 'ciphertext'} or type(value['version']) is not int or value['version'] != 1:
+            raise ValueError('Invalid encrypted client secret')
+        nonce = base64.b64decode(value['nonce'], validate=True)
+        ciphertext = base64.b64decode(value['ciphertext'], validate=True)
+        if len(nonce) != 12 or not 17 <= len(ciphertext) <= 4112:
+            raise ValueError('Invalid encrypted client secret')
+        secret = AESGCM(_client_secret_key(key)).decrypt(nonce, ciphertext, SECRET_AAD).decode('ascii')
+        if not secret or any(ord(c) < 33 or ord(c) > 126 for c in secret):
+            raise ValueError('Invalid encrypted client secret')
+        return secret
+    except (ValueError, TypeError, UnicodeError, InvalidTag) as exc:
+        raise ValueError('Cannot decrypt client secret; check the encryption key and file') from exc
 
 
 def new_authorization(client_id: str, redirect_uri: str, scope: str = 'mail:imap_ro') -> tuple[str, str, str]:
@@ -118,11 +171,14 @@ def _validated_token(token):
     return token
 
 
-def get_access_token(path, client_id, client_secret_file, *, key_file=None, transport=None, now=None):
+def get_access_token(path, client_id, client_secret_file, *, key_file=None, encrypted_client_secret=False, transport=None, now=None):
     """Serialize concurrent refreshes; never emit access/refresh tokens in errors."""
     path = Path(path)
     if not path.is_file(): raise ValueError('Token store is not configured')
-    secret = Path(client_secret_file).read_text(encoding='utf-8').rstrip('\r\n')
+    if type(encrypted_client_secret) is not bool or (encrypted_client_secret and key_file is None):
+        raise ValueError('Invalid client secret encryption configuration')
+    secret = (load_encrypted_client_secret(client_secret_file, key_file=key_file) if encrypted_client_secret
+              else Path(client_secret_file).read_text(encoding='utf-8').rstrip('\r\n'))
     key = load_encryption_key(key_file) if key_file is not None else None
     if not client_id or not secret: raise ValueError('OAuth client credentials are not configured')
     now = int(time.time() if now is None else now)

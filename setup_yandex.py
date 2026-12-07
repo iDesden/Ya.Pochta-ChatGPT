@@ -6,7 +6,8 @@ import os
 import re
 import sys
 from pathlib import Path
-from yandex_token import new_authorization, exchange_code, initialize_store, load_encryption_key
+from yandex_token import (new_authorization, exchange_code, initialize_store, load_encryption_key,
+                          create_encrypted_client_secret)
 
 REDIRECT_URI = 'https://oauth.yandex.ru/verification_code'
 
@@ -50,16 +51,19 @@ def configure_mailbox(*, destination, username, client_id, client_secret, code_r
         raise ValueError('Invalid confirmation code')
     token = exchange(client_id, client_secret, code, verifier)
     dest.mkdir(mode=0o700)
-    # These are intentionally plaintext private files; host administrators can read them.
-    secret_path = dest / 'client-secret'
+    secret_path = dest / ('client-secret.enc' if token_encryption_key_file is not None else 'client-secret')
     store_path = dest / 'tokens.sqlite'
-    _write_private(secret_path, client_secret + '\n')
+    if token_encryption_key_file is None:
+        _write_private(secret_path, client_secret + '\n')
+    else:
+        create_encrypted_client_secret(secret_path, client_secret, key_file=token_encryption_key_file)
     initialize_store(store_path, token, key_file=token_encryption_key_file)
     config = {'personal': {'email': username, 'auth_type': 'oauth_refresh',
                            'token_store_file': str(store_path), 'client_id': client_id,
                            'client_secret_file': str(secret_path)}}
     if token_encryption_key_file is not None:
         config['personal']['token_encryption_key_file'] = str(token_encryption_key_file)
+        config['personal']['client_secret_encrypted'] = True
     _write_private(dest / 'accounts.json', json.dumps(config, ensure_ascii=False, indent=2) + '\n')
     display('Учётные данные сохранены в отдельной закрытой папке. Не загружайте её на GitHub.')
     return dest / 'accounts.json'

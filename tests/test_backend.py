@@ -10,9 +10,18 @@ from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from unittest.mock import patch, MagicMock
-from mail_backend import checked_uid, load_accounts, payload, quote_mailbox, encode_mailbox, decode_mailbox, parse_folder_record, xoauth2_response, Mail
+from mail_backend import checked_uid, load_accounts, validate_accounts, payload, quote_mailbox, encode_mailbox, decode_mailbox, parse_folder_record, xoauth2_response, Mail
 
 class BackendTests(unittest.TestCase):
+    def test_encrypted_secret_configuration_requires_a_key_and_boolean(self):
+        account = {'email':'owner@example.test','auth_type':'oauth_refresh','token_store_file':'/store',
+                   'client_id':'client','client_secret_file':'/secret'}
+        with self.assertRaises(ValueError):
+            validate_accounts({'a':account | {'client_secret_encrypted':True}})
+        with self.assertRaises(ValueError):
+            validate_accounts({'a':account | {'client_secret_encrypted':'true','token_encryption_key_file':'/key'}})
+        valid = account | {'client_secret_encrypted':True, 'token_encryption_key_file':'/key'}
+        self.assertEqual(validate_accounts({'a':valid})['a'], valid)
     def test_raw_fetch_requires_matching_uid_for_size_and_message(self):
         client = MagicMock()
         client.select.return_value = ('OK', [b'1'])
