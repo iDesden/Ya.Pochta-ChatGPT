@@ -25,7 +25,7 @@ from mail_backend import Mail
 from compose_mail import compose_message
 from smtp_backend import deliver
 from yandex_token import (get_access_token, initialize_store, create_encrypted_client_secret,
-                          load_encrypted_client_secret)
+                          load_encrypted_client_secret, REFRESH_INTERVAL_SECONDS)
 
 
 @unittest.skipUnless(os.name == 'posix', 'Requires POSIX file permissions')
@@ -81,6 +81,23 @@ class EncryptedTokenTests(unittest.TestCase):
                                         transport=httpx.MockTransport(handler), now=100), range(5)))
         self.assertEqual(results, ['fresh'] * 5)
         self.assertEqual(len(calls), 1)
+
+    def test_long_lived_encrypted_token_refreshes_on_later_use(self):
+        db = self.root / 'token.sqlite'
+        initialize_store(db, {'access_token':'old-private-access', 'refresh_token':'old-private-refresh',
+                              'expires_at':100+2*REFRESH_INTERVAL_SECONDS}, key_file=self.key)
+        calls=[]
+        def handler(request):
+            calls.append(1)
+            return httpx.Response(200,json={'access_token':'new-private-access', 'refresh_token':'new-private-refresh',
+                                           'token_type':'bearer','expires_in':2*REFRESH_INTERVAL_SECONDS})
+        transport=httpx.MockTransport(handler)
+        self.assertEqual(get_access_token(db,'client',self.secret,key_file=self.key,transport=transport,now=100),'old-private-access')
+        self.assertEqual(get_access_token(db,'client',self.secret,key_file=self.key,transport=transport,
+                                         now=100+REFRESH_INTERVAL_SECONDS),'new-private-access')
+        self.assertEqual(len(calls),1)
+        for token in (b'old-private-access',b'old-private-refresh',b'new-private-access',b'new-private-refresh'):
+            self.assertNotIn(token,db.read_bytes())
 
     def test_key_permissions_symlink_and_existing_file_are_rejected(self):
         with self.assertRaises(FileExistsError): create_key(self.key)

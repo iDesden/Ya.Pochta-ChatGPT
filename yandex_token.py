@@ -20,6 +20,7 @@ AUTHORIZE_URL = 'https://oauth.yandex.ru/authorize'
 TOKEN_URL = 'https://oauth.yandex.ru/token'
 TOKEN_AAD = b'ya-pochta-token-store-v1'
 SECRET_AAD = b'ya-pochta-oauth-client-secret-v1'
+REFRESH_INTERVAL_SECONDS = 90 * 86400
 
 
 def _client_secret_key(key):
@@ -196,7 +197,21 @@ def get_access_token(path, client_id, client_secret_file, *, key_file=None, encr
             access, refresh, expiry = stored['access_token'], stored['refresh_token'], stored['expires_at']
         else:
             raise ValueError('Token storage format and encryption configuration do not match')
-        if expiry > now + 60:
+        # Record the baseline for existing stores without changing their token
+        # format. The same SQLite transaction serializes concurrent refreshes.
+        db.execute('CREATE TABLE IF NOT EXISTS refresh_schedule (id INTEGER PRIMARY KEY CHECK(id=1), last_refresh INTEGER NOT NULL)')
+        schedule = db.execute('SELECT last_refresh FROM refresh_schedule WHERE id=1').fetchone()
+        if schedule is None:
+            db.execute('INSERT INTO refresh_schedule VALUES (1, ?)', (now,))
+            last_refresh = now
+        else:
+            last_refresh = schedule[0]
+            if type(last_refresh) is not int or last_refresh < 0:
+                raise ValueError('Invalid refresh schedule')
+        # A backwards clock does not trigger a refresh storm; expiry is still
+        # checked and the watermark is replaced after a successful refresh.
+        refresh_due = now >= last_refresh and now - last_refresh >= REFRESH_INTERVAL_SECONDS
+        if expiry > now + 60 and not refresh_due:
             db.commit()
             return access
         try:
@@ -211,5 +226,6 @@ def get_access_token(path, client_id, client_secret_file, *, key_file=None, encr
         else:
             nonce, encrypted = _seal_token(token, key)
             db.execute('UPDATE encrypted_token SET nonce=?, ciphertext=? WHERE id=1', (nonce, encrypted))
+        db.execute('UPDATE refresh_schedule SET last_refresh=? WHERE id=1', (now,))
         db.commit()
         return token['access_token']

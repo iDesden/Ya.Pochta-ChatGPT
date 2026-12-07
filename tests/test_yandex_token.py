@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import httpx
-from yandex_token import new_authorization, validate_callback, exchange_code, initialize_store, get_access_token
+from yandex_token import new_authorization, validate_callback, exchange_code, initialize_store, get_access_token, REFRESH_INTERVAL_SECONDS
 
 class YandexOAuthTests(unittest.TestCase):
     def test_pkce_state_and_url(self):
@@ -63,6 +63,26 @@ class YandexOAuthTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=5) as pool:
                 results=list(pool.map(lambda _: get_access_token(path,'client',secret,transport=transport,now=100),range(5)))
             self.assertEqual(results,['fresh']*5)
+            self.assertEqual(len(calls),1)
+
+    def test_long_lived_token_refreshes_on_use_after_interval_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'account.sqlite'; secret=Path(d)/'secret'; secret.write_text('s',encoding='utf-8')
+            initialize_store(path,{'access_token':'old','refresh_token':'refresh','expires_at':100+2*REFRESH_INTERVAL_SECONDS})
+            calls=[]; lock=threading.Lock()
+            def handler(req):
+                with lock: calls.append(1)
+                time.sleep(.05)
+                return httpx.Response(200,json={'access_token':'new','refresh_token':'rotated','token_type':'bearer',
+                                                 'expires_in':2*REFRESH_INTERVAL_SECONDS})
+            transport=httpx.MockTransport(handler)
+            self.assertEqual(get_access_token(path,'client',secret,transport=transport,now=100),'old')
+            self.assertEqual(get_access_token(path,'client',secret,transport=transport,now=99),'old')
+            self.assertEqual(get_access_token(path,'client',secret,transport=transport,now=99+REFRESH_INTERVAL_SECONDS),'old')
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                results=list(pool.map(lambda _: get_access_token(path,'client',secret,transport=transport,
+                                    now=100+REFRESH_INTERVAL_SECONDS),range(5)))
+            self.assertEqual(results,['new']*5)
             self.assertEqual(len(calls),1)
 
     def test_failed_refresh_leaves_old_token(self):
