@@ -36,7 +36,7 @@ docker run -d --name "$kc" --network "container:$db" \
   -e KC_DB_URL=jdbc:postgresql://127.0.0.1:15432/keycloak -e KC_DB_USERNAME=keycloak \
   -e KC_HOSTNAME=https://localhost:19443/auth -e KC_HTTP_ENABLED=true -e KC_HTTP_HOST=127.0.0.1 \
   -e KC_HTTP_PORT=18080 -e KC_HTTP_RELATIVE_PATH=/auth -e KC_PROXY_HEADERS=xforwarded \
-  -e KC_PROXY_TRUSTED_ADDRESSES=127.0.0.1/32 quay.io/keycloak/keycloak:26.7.5 start >/dev/null
+  -e KC_PROXY_TRUSTED_ADDRESSES=127.0.0.1/32 quay.io/keycloak/keycloak:26.8.2-3 start >/dev/null
 i=0
 until docker run --rm --network "container:$db" --entrypoint python "$image" \
     -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18080/auth/realms/master',timeout=2)" >/dev/null 2>&1; do
@@ -61,7 +61,7 @@ awk '/^\{\$MCP_DOMAIN\} \{/ { print "https://localhost:19443 {"; print " tls /ce
      { gsub(/127[.]0[.]0[.]1:8765/, "127.0.0.1:18765"); print }' \
   "$root/deploy/Caddyfile.example" > "$dir/certs/Caddyfile"
 docker run -d --name "$edge" --network "container:$db" -v "$dir/certs:/certs:ro" \
-  caddy:2.10.2 caddy run --config /certs/Caddyfile >/dev/null
+  caddy:2.11.9 caddy run --config /certs/Caddyfile >/dev/null
 mkdir -m 700 "$dir/data"
 chown 10001:10001 "$dir/data"
 printf '%s\n' '{"test":{"email":"test@example.test","auth_type":"oauth","oauth_token_file":"/data/token"}}' > "$dir/data/accounts.json"

@@ -37,9 +37,9 @@ EOF
 docker run -d --name "$identity" --network none \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=test-admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=temporary-test-password \
   -e KC_HTTP_PORT=19091 -e KC_HOSTNAME=https://localhost:19443 -e KC_PROXY_HEADERS=xforwarded \
-  quay.io/keycloak/keycloak:26.7.5 start-dev >/dev/null
+  quay.io/keycloak/keycloak:26.8.2-3 start-dev >/dev/null
 docker run -d --name "$proxy" --network "container:$identity" \
-  -v "$dir:/certs:ro" caddy:2.10.2 caddy run --config /certs/Caddyfile >/dev/null
+  -v "$dir:/certs:ro" caddy:2.11.9 caddy run --config /certs/Caddyfile >/dev/null
 i=0
 while [ "$i" -lt 50 ]; do
   if docker run --rm --network "container:$identity" --entrypoint python "$image" \
