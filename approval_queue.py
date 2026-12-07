@@ -62,20 +62,35 @@ class ApprovalQueue:
         raw = canonical(action)
         if len(raw) > MAX_BYTES:
             raise ValueError('Action is too large')
-        if sum(1 for _ in self.pending_dir.iterdir()) >= MAX_PENDING:
-            raise ApprovalQueueFull('Too many pending requests')
-        request_id = secrets.token_hex(32)
-        path = self._path(self.pending_dir, request_id)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        # A directory lock serializes the capacity check and creation across
+        # threads and local processes. Use the same opened directory for both
+        # operations so a path replacement cannot redirect the created file.
+        import fcntl
+        directory_fd = os.open(self.pending_dir, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0))
         try:
-            with os.fdopen(fd, 'wb') as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return request_id
+            info = os.fstat(directory_fd)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != self.pending_owner or info.st_mode & 0o077:
+                raise ValueError('Approval directory ownership or permissions are unsafe')
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            if len(os.listdir(directory_fd)) >= MAX_PENDING:
+                raise ApprovalQueueFull('Too many pending requests')
+            request_id = secrets.token_hex(32)
+            name = request_id + '.json'
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600, dir_fd=directory_fd)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except BaseException:
+                try:
+                    os.unlink(name, dir_fd=directory_fd)
+                except FileNotFoundError:
+                    pass
+                raise
+            return request_id
+        finally:
+            os.close(directory_fd)
 
     def execute(self, token, request_id, *, expected_scope, now=None):
         action = self._read(self._path(self.pending_dir, request_id), self.pending_owner, 0o077)

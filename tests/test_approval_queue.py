@@ -57,6 +57,63 @@ class QueueTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.pending.iterdir()], [request_id + '.json'])
         self.deliver.assert_not_called()
 
+    def test_capacity_is_enforced_across_concurrent_requests(self):
+        import concurrent.futures
+        import time
+        import secrets
+        real_token_hex = secrets.token_hex
+        def delayed_token(size):
+            time.sleep(0.05)
+            return real_token_hex(size)
+        def submit():
+            try:
+                self.queue.submit(self.action)
+                return 'created'
+            except ApprovalQueueFull:
+                return 'full'
+        with patch('approval_queue.MAX_PENDING', 2), patch('approval_queue.secrets.token_hex', side_effect=delayed_token):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+                results = list(pool.map(lambda _: submit(), range(12)))
+        self.assertEqual(results.count('created'), 2)
+        self.assertEqual(results.count('full'), 10)
+        self.assertEqual(len(list(self.pending.iterdir())), 2)
+        self.deliver.assert_not_called()
+
+    def test_capacity_is_enforced_across_processes(self):
+        import multiprocessing
+        import time
+        import secrets
+        ctx = multiprocessing.get_context('fork')
+        results = ctx.Queue()
+        gate = ctx.Event()
+        real_token_hex = secrets.token_hex
+        def delayed_token(size):
+            time.sleep(0.05)
+            return real_token_hex(size)
+        def submit():
+            if not gate.wait(5):
+                results.put('timeout')
+                return
+            try:
+                self.queue.submit(self.action)
+                results.put('created')
+            except ApprovalQueueFull:
+                results.put('full')
+        with patch('approval_queue.MAX_PENDING', 2), patch('approval_queue.secrets.token_hex', side_effect=delayed_token):
+            processes = [ctx.Process(target=submit) for _ in range(8)]
+            for process in processes:
+                process.start()
+            gate.set()
+            outcomes = [results.get(timeout=10) for _ in processes]
+            for process in processes:
+                process.join(timeout=10)
+                self.assertEqual(process.exitcode, 0)
+        results.close()
+        self.assertEqual(outcomes.count('created'), 2)
+        self.assertEqual(outcomes.count('full'), 6)
+        self.assertEqual(len(list(self.pending.iterdir())), 2)
+        self.deliver.assert_not_called()
+
     def test_file_handoff_and_replay(self):
         request_id = self.queue.submit(self.action)
         self.approve(request_id)
