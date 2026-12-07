@@ -8,7 +8,7 @@
 
 Токена, полученного в режиме чтения (`--access read`), для изменения писем и отправки недостаточно. В приложении Яндекс OAuth должны быть разрешены `mail:imap_full` и `mail:smtp`; затем нужно заново подключить ящик и выдать эти права. Это отдельные права от `mail:modify` и `mail:send` на вашем MCP-сервере. Права и адреса серверов описаны в [документации Яндекса](https://www.yandex.ru/support/yandex-360/business/mail/ru/web/security/oauth.html).
 
-Например, для одного ящика создайте **новую**, ещё не существующую папку. Мастер не перезаписывает предыдущую настройку и принимает секрет приложения и код только в интерактивном терминале. Показанный ниже вариант сохраняет токены без шифрования; для шифрования сначала создайте отдельный ключ с именем `personal-full.key` по [инструкции](TOKEN-ENCRYPTION.md), затем добавьте к команде монтирование `-v /var/lib/yandex-mail-mcp-keys:/run/token-keys:ro` и параметр `--token-encryption-key-file /run/token-keys/personal-full.key` после `--access full`. Используйте отдельный ключ для новой конфигурации и сохраните его защищённую резервную копию:
+Например, для одного ящика создайте **новую**, ещё не существующую папку. Мастер не перезаписывает предыдущую настройку и принимает секрет приложения и код только в интерактивном терминале. Показанный ниже вариант сохраняет токены без шифрования:
 
 ```bash
 sudo docker run --rm -it --network host --user 10001:10001 --read-only \
@@ -16,6 +16,18 @@ sudo docker run --rm -it --network host --user 10001:10001 --read-only \
   -v /var/lib/yandex-mail-mcp:/var/lib/yandex-mail-mcp \
   --entrypoint python yandex-mail-mcp:local /app/setup_yandex.py \
   --destination /var/lib/yandex-mail-mcp/personal-full --access full
+```
+
+Для шифрования сначала создайте отдельный ключ `personal-full.key` по [инструкции](TOKEN-ENCRYPTION.md) и сохраните его защищённую резервную копию. Вместо предыдущей команды выполните следующую: монтирование ключа указывается **до** имени образа, а параметр ключа — после имени скрипта.
+
+```bash
+sudo docker run --rm -it --network host --user 10001:10001 --read-only \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  -v /var/lib/yandex-mail-mcp:/var/lib/yandex-mail-mcp \
+  -v /var/lib/yandex-mail-mcp-keys:/run/token-keys:ro \
+  --entrypoint python yandex-mail-mcp:local /app/setup_yandex.py \
+  --destination /var/lib/yandex-mail-mcp/personal-full --access full \
+  --token-encryption-key-file /run/token-keys/personal-full.key
 ```
 
 После успешного подключения установите в `/etc/yandex-mail-mcp/server.env` единственную строку `YANDEX_MCP_CONFIG=/var/lib/yandex-mail-mcp/personal-full/accounts.json` и примените конфигурацию при следующем запуске Compose. Сохраните путь к прежней конфигурации для отката; не удаляйте её до проверки новой. Не меняйте конфигурацию работающего сервиса без резервной копии и проверки прав файла. При нескольких ящиках вместо этого соберите общую конфигурацию по [отдельной инструкции](MULTI-ACCOUNT-DRAFT.md).
@@ -35,6 +47,8 @@ sudo /opt/yandex-mail-mcp/setup-approvals.sh
 ```
 
 Скрипт подготовки откажется перезаписывать существующее хранилище. Он создаёт закрытый ключ, базу защиты от повторов и раздельные каталоги запросов и подтверждений. Закрытый ключ не монтируется в контейнер MCP. Сохраните защищённую резервную копию ключа и базы повторов; восстановление устаревшей базы может разрешить повтор ранее выполненной операции. Если база потеряна, не создавайте пустую базу с прежним ключом: следуйте указаниям по восстановлению в руководстве по эксплуатации.
+
+Проверить установочный скрипт на отдельных временных данных можно командой `sudo sh tests/run-approval-installer.sh`. Требуются Linux, Docker и собранный образ `yandex-mail-mcp:local`. Тест запускает скрипт с отдельными временными путями и удаляет созданные тестовые данные; действующее хранилище и ящики он не использует.
 
 Добавьте в защищённый файл окружения `/etc/yandex-mail-mcp/server.env` строку:
 

@@ -29,3 +29,5 @@ jobs:
           -m unittest discover -s tests -p test_encrypted_tokens.py -v
       - name: Verify disposable fresh installation
         run: sudo sh tests/run-fresh-install.sh
+      - name: Verify restricted approval installer
+        run: sudo env MCP_TEST_IMAGE=yandex-mail-mcp:test sh tests/run-approval-installer.sh

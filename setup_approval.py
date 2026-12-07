@@ -44,20 +44,24 @@ def initialize(destination, service_uid, service_gid):
     os.mkdir(dest, 0o700)
     os.chown(dest, 0, service_gid)
     os.chmod(dest, 0o750)
-    for name in ('pending', 'replay'):
-        path = dest / name
-        os.mkdir(path, 0o700)
-        os.chown(path, service_uid, service_gid)
-        os.chmod(path, 0o700)
+    pending = dest / 'pending'
+    os.mkdir(pending, 0o700)
+    os.chown(pending, service_uid, service_gid)
+    replay = dest / 'replay'
+    os.mkdir(replay, 0o700)
+    # Initialize while root still owns the directory. The isolated installer
+    # deliberately lacks DAC_OVERRIDE and cannot traverse a service-owned 0700
+    # directory after ownership is transferred.
+    replay_db = replay / 'used.sqlite'
+    initialize_replay_db(replay_db)
+    os.chown(replay_db, service_uid, service_gid)
+    os.chown(replay, service_uid, service_gid)
     approved = dest / 'approved'
     os.mkdir(approved, 0o700)
     os.chown(approved, 0, service_gid)
     os.chmod(approved, 0o750)
     _write_new(dest / 'owner-private.pem', private, mode=0o600, uid=0, gid=0)
     _write_new(dest / 'owner-public.pem', public, mode=0o640, uid=0, gid=service_gid)
-    replay_db = dest / 'replay' / 'used.sqlite'
-    initialize_replay_db(replay_db)
-    os.chown(replay_db, service_uid, service_gid)
     return dest
 
 
