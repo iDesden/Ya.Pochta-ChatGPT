@@ -178,6 +178,15 @@ class DeliveryTests(unittest.TestCase):
             deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
         self.factory.assert_not_called()
 
+    def test_cleanup_failure_does_not_hide_delivery_outcome(self):
+        self.smtp.quit.side_effect = OSError('quit failed')
+        self.smtp.close.side_effect = OSError('close failed')
+        result = deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
+        self.assertEqual(result['accepted_count'], 2)
+        self.smtp.sendmail.side_effect = smtplib.SMTPServerDisconnected('gone')
+        with self.assertRaises(DeliveryUncertain):
+            deliver(self.account, self.message, self.envelope, smtp_factory=self.factory)
+
     def test_unexpected_refusal_recipient_does_not_claim_success(self):
         self.smtp.sendmail.return_value = {'unknown@example.test': (550, b'private server text')}
         with self.assertRaises(DeliveryUncertain):

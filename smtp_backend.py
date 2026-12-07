@@ -112,4 +112,8 @@ def deliver(account, message, envelope, *, smtp_factory=YandexSMTPSSL):
         try:
             client.quit()
         except (smtplib.SMTPException, OSError):
-            client.close()
+            try:
+                client.close()
+            except OSError:
+                # Cleanup must not hide an accepted or uncertain delivery.
+                pass
