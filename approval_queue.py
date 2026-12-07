@@ -19,6 +19,10 @@ MAX_BYTES = 8_000_000
 MAX_PENDING = 1000
 
 
+class ApprovalQueueFull(ValueError):
+    """The request was not created because the local queue is at capacity."""
+
+
 class ApprovalQueue:
     def __init__(self, pending_dir, approved_dir, executor):
         if os.name != 'posix':
@@ -59,7 +63,7 @@ class ApprovalQueue:
         if len(raw) > MAX_BYTES:
             raise ValueError('Action is too large')
         if sum(1 for _ in self.pending_dir.iterdir()) >= MAX_PENDING:
-            raise ValueError('Too many pending requests')
+            raise ApprovalQueueFull('Too many pending requests')
         request_id = secrets.token_hex(32)
         path = self._path(self.pending_dir, request_id)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)

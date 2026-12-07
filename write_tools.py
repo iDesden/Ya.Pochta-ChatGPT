@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.types import ToolAnnotations
 from approval_guard import ApprovalClockRollback, REQUIRED_SCOPE, require_scope
-from approval_queue import ApprovalQueue
+from approval_queue import ApprovalQueue, ApprovalQueueFull
 from approved_actions import ApprovedActions
 from smtp_backend import DeliveryUncertain
 from audit import audit_tool
@@ -68,6 +68,8 @@ def register_write_tools(mcp, queue, owner):
     def safe_submit(action, scope):
         try:
             return submit(action, scope)
+        except ApprovalQueueFull:
+            raise ValueError('Approval queue is full; contact the owner before preparing more actions.') from None
         except ValueError as exc:
             # Only fixed validation messages may reach a client. In particular,
             # never include submitted values, paths or provider responses.

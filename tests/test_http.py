@@ -180,6 +180,13 @@ class HTTPTests(unittest.TestCase):
                     self.assertNotIn('a'*64, str(events))
                     self.assertTrue(result['isError'])
                     self.assertNotIn('private-value-from-provider', json.dumps(result))
+                    from approval_queue import ApprovalQueueFull
+                    queue.submit.side_effect = ApprovalQueueFull('SYNTHETIC_PRIVATE_INTERNAL_DETAIL')
+                    result = client.post('/mcp', json=call, headers=headers).json()['result']
+                    self.assertTrue(result['isError'])
+                    self.assertIn('Approval queue is full', json.dumps(result))
+                    self.assertNotIn('SYNTHETIC_PRIVATE_INTERNAL_DETAIL', json.dumps(result))
+                    queue.submit.side_effect = None
                     from approval_guard import ApprovalClockRollback
                     queue.execute.side_effect = ApprovalClockRollback('private internal detail')
                     result = client.post('/mcp', json=run, headers=headers).json()['result']

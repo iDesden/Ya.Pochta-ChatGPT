@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from approval_issue import issue, load_action
-from approval_queue import ApprovalQueue
+from approval_queue import ApprovalQueue, ApprovalQueueFull
 from approved_actions import ApprovedActions
 
 
@@ -48,6 +48,14 @@ class QueueTests(unittest.TestCase):
         path = self.approved / (request_id + '.json')
         path.write_text(json.dumps(approval), encoding='utf-8')
         path.chmod(0o640)
+
+    def test_full_queue_does_not_create_another_request(self):
+        with patch('approval_queue.MAX_PENDING', 1):
+            request_id = self.queue.submit(self.action)
+            with self.assertRaises(ApprovalQueueFull):
+                self.queue.submit(self.action)
+        self.assertEqual([p.name for p in self.pending.iterdir()], [request_id + '.json'])
+        self.deliver.assert_not_called()
 
     def test_file_handoff_and_replay(self):
         request_id = self.queue.submit(self.action)
