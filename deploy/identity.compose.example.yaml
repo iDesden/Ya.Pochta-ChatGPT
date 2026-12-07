@@ -1,7 +1,7 @@
 # Dedicated example only. Inspect port usage and back up existing services first.
 services:
   identity-db:
-    image: postgres:17.7-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     network_mode: host
     env_file: ${IDENTITY_DB_ENV:?Set an absolute path to the private database environment file}

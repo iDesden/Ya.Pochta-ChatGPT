@@ -26,7 +26,7 @@ docker run --rm --network none --user 0:0 --read-only \
 docker volume create "$volume" >/dev/null
 docker run -d --name "$db" --network none --env-file "$dir/private-parent/private/database.env" \
   -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -v "$volume:/var/lib/postgresql/data" \
-  postgres:17.7-alpine postgres -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections=30 >/dev/null
+  postgres:17.12-alpine postgres -c listen_addresses=127.0.0.1 -c port=15432 -c max_connections=30 >/dev/null
 i=0
 until docker exec "$db" pg_isready -h 127.0.0.1 -p 15432 -U keycloak >/dev/null 2>&1; do
   i=$((i+1)); [ "$i" -lt 50 ] || { echo 'PostgreSQL failed to start' >&2; exit 1; }; sleep 1
